@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="tr">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Yanbox · Kart önizlemesi</title>
+<style>
+*{box-sizing:border-box}body{background:#0a0b0f;color:#fafafa;font:17px system-ui;font-variant-numeric:tabular-nums;margin:5vw auto;padding:0 4vw;max-width:1220px}
+header,div,h2,footer{display:flex;align-items:center;justify-content:space-between;gap:10px}
+main{display:grid;grid-template-columns:1.2fr 1fr;gap:14px;margin:22px 0}
+section{background:#1b1c20;border-radius:20px;padding:24px;min-width:0}
+h2,small,footer,span{font-size:14px;color:#acafb9;font-weight:500}
+h2{margin:0 0 20px;letter-spacing:.02em}b{font-weight:550}strong{font-size:34px;letter-spacing:-1px}
+div{margin:12px 0}i{font-style:normal;margin-left:auto;font-size:16px}
+em{display:block;font-size:13px;font-style:normal;color:#acafb9;margin-top:4px}
+.a{color:#ffbe63}.b{color:#72cdff}.c{color:#6ee4ad}.d{color:#ff8585}
+button{background:#262830;color:white;border:1px solid #373943;border-radius:22px;padding:9px 16px;cursor:pointer}
+button:hover{background:#383b44}svg{width:100%;height:90px;display:block;margin:20px 0 6px}
+meter{display:block;width:100%;height:9px;appearance:none;background:#36373d;border:0;border-radius:8px;overflow:hidden}
+meter::-webkit-meter-bar{background:#36373d;border:none}meter::-webkit-meter-optimum-value{background:currentColor}
+meter::-moz-meter-bar{background:currentColor}footer{margin:8px 0}hr{border:0;border-top:1px solid #33343b;margin:18px 0}
+@media(max-width:850px){main{grid-template-columns:1fr}}@media(max-width:480px){section{padding:16px}div{flex-wrap:wrap}div small{display:none}i{font-size:14px}}
+</style>
+<header><b>Yanbox　<span>Örnek veriler</span></b><button id="toggle">Akışı duraklat</button></header>
+<main>
+<section>
+<h2>◉　AI oturumları <span id="count"></span></h2>
+<div><b>Yanbox <em>Claude Code</em></b><i class="a">◆　Onay bekliyor</i><small>4 dk</small></div>
+<div><b>Panel <em>Codex</em></b><i class="b">↳　Yanıt hazır</i><small>2 dk</small></div>
+<div><b>Belgeler <em>Codex</em></b><i id="state"></i><small id="age"></small></div>
+</section>
+<section>
+<h2>◴　Kalan limit <span>5 saatlik dönem</span></h2>
+<div><b>Claude Code</b><i class="a">%18</i></div>
+<meter aria-label="Claude Code" class="a" value=".18"></meter>
+<footer>Yenilenme 18.40 <span>Haftalık %42</span></footer>
+<div><b>Codex</b><i class="b" id="left"></i></div>
+<meter aria-label="Codex" class="b" id="bar"></meter>
+<footer>Yenilenme 20.15 <span>Haftalık %76</span></footer>
+</section>
+<section>
+<h2>⌁　AI etkinliği <span>Codex · son 60 sn</span></h2>
+<strong id="rate"></strong> <span>token/sn</span>
+<svg viewBox="0 0 480 90" preserveAspectRatio="none" role="img" aria-label="Örnek çıktı hızı">
+<defs><linearGradient id="fade" x2="0" y2="1"><stop stop-color="#72cdff" stop-opacity=".4"/><stop offset="1" stop-color="#72cdff" stop-opacity=".02"/></linearGradient></defs>
+<polygon id="area" fill="url(#fade)"/><polyline id="line" stroke="#72cdff" fill="none" stroke-width="2.5" stroke-linejoin="round"/></svg>
+<footer>−60 sn <span id="time"></span></footer>
+</section>
+<section>
+<h2>⑂　GitHub <span>Yanbox</span></h2>
+<div><strong>2</strong><i>inceleme isteği</i></div>
+<hr>
+<div><b>#48　Kart düzeni</b><i class="d">×　Test başarısız</i></div>
+<div><b>#51　Dil seçimi</b><i class="c">✓　Testler geçti</i></div>
+</section>
+</main>
+<footer>Simülasyon · Gerçek hesaplara bağlanmaz.<button id="reset">Başa al</button></footer>
+<script>
+const el=id=>document.getElementById(id)
+let t=0,paused=false
+function speed(n){
+ const x=(n+60)%20
+ return x>=12?0:Math.round(38+18*Math.sin(n*1.7)+10*Math.cos(n*.8))
+}
+function draw(){
+ const done=t%20>=12
+ el('count').textContent=done?'3 bekleyen':'2 bekleyen'
+ el('state').className=done?'b':'c'
+ el('state').textContent=done?'↳　Yanıt hazır':'●　Çalışıyor'
+ el('age').textContent=(t%20-(done?12:0))+' sn'
+ el('rate').textContent=speed(t)
+ el('time').textContent='Şimdi · '+t+' sn'
+ const remaining=64-Math.floor(t/20)*2-(done?2:0)
+ el('left').textContent='%'+remaining
+ el('bar').value=remaining/100
+ const points=Array.from({length:60},(_,i)=>[i*480/59,87-speed(t+i-59)*1.2].join(',')).join(' ')
+ el('line').setAttribute('points',points)
+ el('area').setAttribute('points','0,90 '+points+' 480,90')
+}
+el('toggle').onclick=()=>{paused=!paused;el('toggle').textContent=paused?'Devam et':'Akışı duraklat'}
+el('reset').onclick=()=>{t=0;draw()}
+draw()
+setInterval(()=>{if(!paused&&!document.hidden){t=(t+1)%60;draw()}},1000)
+</script>
+</html>

@@ -5,7 +5,8 @@ cd "$(dirname "$0")/.."
 swift build -c release --product Yanbox
 app=dist/Yanbox.app
 rm -rf "$app"
-mkdir -p "$app/Contents/MacOS"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+cp -R Sources/Yanbox/Logos "$app/Contents/Resources/"
 cp "$(swift build -c release --show-bin-path)/Yanbox" "$app/Contents/MacOS/Yanbox"
 cat > "$app/Contents/Info.plist" <<'P'
 <?xml version="1.0" encoding="UTF-8"?>

@@ -1,16 +1,18 @@
-# Yanbox'ın ikinci beyni
+# Yanbox project memory
 
-Projenin hafızası: ne yaptığımız, neden öyle yaptığımız ve sırada ne olduğu. Düz Markdown; GitHub'da, herhangi bir
-editörde veya bu klasörü kasa olarak açarak Obsidian'da okunur.
+These notes explain what we built, why we made each decision and what comes next.
+Read the Markdown files on GitHub, in any editor or by opening this folder as an Obsidian vault.
 
-| Not | Sorduğu soru | Nasıl güncellenir |
+| Note | Question | When to update |
 |---|---|---|
-| [Durum](durum.md) | Şu an neredeyiz, sırada ne var? | Her işten sonra yeniden yazılır |
-| [Kararlar](kararlar.md) | Neyi, neden seçtik? | En üste eklenir; değişen karar "yerini aldı" diye işaretlenir |
-| [Mimari](mimari.md) | Kod nerede, nasıl çalışıyor? | Yapı değişince düzeltilir |
-| [Öğrenilenler](ogrenilenler.md) | Neye dikkat etmeliyiz? | Yeni tuzak çıkınca eklenir |
-| [Fikirler](fikirler.md) | Daha sonra ne yapabiliriz? | Yapılan silinir |
+| [Status](status.md) | Where are we and what comes next? | Rewrite after each task |
+| [Decisions](decisions.md) | What did we choose and why? | Add the latest decision at the top and mark earlier decisions as superseded when needed |
+| [Architecture](architecture.md) | Where is the code and how does it work? | When the structure changes |
+| [Lessons](lessons.md) | What should we watch out for? | When we discover a pitfall |
+| [Roadmap](roadmap.md) | Which cards come next, and in what order? | When the scope changes |
+| [Ideas](ideas.md) | What could we try later? | Remove completed ideas |
+| [Handover](handover.md) | Where should a new contributor or session start? | Rewrite on request |
 
-Claude Code bu klasörün kurallarını [CLAUDE.md](../CLAUDE.md) dosyasından alır ve durumu her oturumda okur.
-Elle de düzenleyebilirsin: sonraki oturum senin yazdığını esas alır. Hızlıca not düşmek için
-"bunu hafızaya yaz: ..." demen yeterli.
+Claude Code reads [CLAUDE.md](../CLAUDE.md) for the maintenance rules and loads the status at the start
+of every session. You can edit the files directly. The next session will use your edits.
+To add a quick note, ask Claude Code to save it to project memory.

@@ -45,10 +45,10 @@ final class CoreTests: XCTestCase {
         let tool = #"{"type":"assistant","cwd":"/a/demo","message":{"stop_reason":"tool_use"}}"#
         let user = #"{"type":"user","cwd":"/a/demo","message":{}}"#
         XCTAssertEqual(state(done, age: 5)?.state, .waiting)
-        XCTAssertEqual(state(done, age: 5)?.project, "demo")
+        XCTAssertEqual(state(done, age: 5)?.title, "#x")
         XCTAssertEqual(state(done, age: 7200)?.state, .idle)
         XCTAssertEqual(state(tool, age: 60)?.state, .working)
-        XCTAssertEqual(state(tool, age: 1200)?.state, .idle)
+        XCTAssertEqual(state(tool, age: 1200)?.state, .unknown)
         XCTAssertEqual(state(user, age: 5)?.state, .working)
         XCTAssertNil(state(#"{"type":"system"}"#, age: 5))
     }

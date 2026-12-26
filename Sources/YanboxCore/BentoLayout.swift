@@ -23,8 +23,8 @@ public struct BentoLayout: Equatable, Sendable {
 
     /// Places cards in order, each in the first free spot, then grows cards into the leftover space.
     /// - Parameter sizes: nil marks a card without a chosen size; those grow first.
-    public init(sizes: [CardSize?], width: Double, height: Double) {
-        let columns = Self.columns(for: sizes, width: width, height: height)
+    public init(sizes: [CardSize?], width: Double, height: Double, preferredColumns: Int? = nil) {
+        let columns = preferredColumns.map { min(4, max(1, $0)) } ?? Self.columns(for: sizes, width: width, height: height)
         var sizes = sizes
         self.init(sizes: sizes, columns: columns)
         // Rarely, tall cards lock a gap that nothing can grow into. Widths matter more, so heights give way.

@@ -1,34 +1,34 @@
 # Yanbox
 
-MacBook'un kendi ekranını, harici monitörle çalışırken canlı kart paneline çeviren yerel macOS uygulaması (Swift, MIT).
-Kullanıcıyla Türkçe konuş. Kod, kod yorumları ve README İngilizce; `brain/` Türkçe.
+Yanbox is a native macOS app that turns the MacBook display into a live dashboard while an external monitor is connected.
+It uses Swift and the MIT licence. Speak Turkish with the user. Write code, comments, the README and `brain/` notes in English.
 
-## Komutlar
+## Commands
 
-- `swift test`: testler
-- `scripts/build-app.sh`: `dist/Yanbox.app` üretir
-- `swift run Yanbox --window`: paneli normal pencerede açar
-- `swift run Yanbox --snapshot <dosya.png>`: demo verisiyle görüntü (`--edit` özelleştirme modu, `--live` gerçek veri)
+- `swift test` runs the tests.
+- `scripts/build-app.sh` builds `dist/Yanbox.app`.
+- `swift run Yanbox --window` opens the dashboard in a regular window.
+- `swift run Yanbox --snapshot <file.png>` renders demo data. Add `--edit` for Customize or `--live` for real readings.
 
-`--live` görüntüsü gerçek proje adlarını içerir: depoya koyma.
+Live snapshots contain real project names. Keep them out of the repository.
 
-## Proje hafızası (`brain/`)
+## Project memory
 
-Bu projenin ikinci beyni. Güncel durum aşağıda kendiliğinden yüklenir; diğer notları konu gerektirdiğinde oku:
+The current status loads automatically below. Read the other notes as needed.
 
-- `brain/kararlar.md`: ne seçildi, neden. **Bir yönü değiştirmeden veya yeniden önermeden önce oku.**
-- `brain/mimari.md`: kodun haritası. Koda dokunmadan önce oku.
-- `brain/ogrenilenler.md`: tuzaklar ve deneme yöntemleri. Derleme, test veya ekran işinden önce oku.
-- `brain/fikirler.md`: yapılmamış fikirler ve elenenler.
+- Read `brain/decisions.md` before changing or revisiting a decision.
+- Read `brain/architecture.md` before editing code.
+- Read `brain/lessons.md` before building, testing or working on displays.
+- See `brain/ideas.md` for open ideas and rejected directions.
 
-Anlamlı bir iş bitince, kullanıcı istemeden:
+After meaningful work, maintain these notes without waiting for a request.
 
-1. `brain/durum.md` dosyasını yeniden yaz: yalnızca şu anki hâl, geçmiş değil.
-2. Kullanıcı bir yön seçtiyse `kararlar.md`, beklenmedik bir şey öğrenildiyse `ogrenilenler.md` dosyasına ekle.
-3. Yapı değiştiyse `mimari.md` dosyasını düzelt; biten fikri `fikirler.md` dosyasından sil.
+1. Rewrite `brain/status.md` to describe the current state. Keep history in other notes.
+2. Record user decisions in `brain/decisions.md` and unexpected findings in `brain/lessons.md`.
+3. Update `brain/architecture.md` when the structure changes and remove completed items from `brain/ideas.md`.
 
-Not kuralları: kısa yaz, nedenini söyle, denenmemiş şeyi denenmiş gibi yazma. Yeni not eklemeden önce var olanı güncelle,
-yanlış çıkanı sil. Koddan veya git geçmişinden okunabilen ayrıntıyı tekrarlama. Bu depo açık kaynak olacak: kişisel bilgi,
-gizli anahtar veya başka projelerin adını yazma.
+Keep notes brief and explain why. Distinguish verified results from assumptions. Update existing entries first,
+remove incorrect information and avoid repeating details available in the code or Git history.
+This repository is public. Keep personal information, secrets and names of unrelated projects out of it.
 
-@brain/durum.md
+@brain/status.md

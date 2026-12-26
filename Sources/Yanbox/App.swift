@@ -20,21 +20,47 @@ enum Main {
     /// Renders the panel to a PNG with demo data, or with this Mac's readings when `live` is set.
     @MainActor static func snapshot(to path: String, live: Bool) -> Bool {
         let model = live ? DashboardModel() : .demo()
-        if live {
-            model.start()
-            RunLoop.main.run(until: Date().addingTimeInterval(9))
-        }
         // A throwaway store, so a snapshot neither reads nor changes the user's layout.
         let store = UserDefaults(suiteName: "yanbox-snapshot")!
         store.removePersistentDomain(forName: "yanbox-snapshot")
         let settings = AppSettings(store: store)
+        settings.autoHideBar = CommandLine.arguments.contains("--auto-hide")
+        if CommandLine.arguments.contains("--bars") { settings.toggleLimitStyle(for: CardID(.limits)) }
+        if CommandLine.arguments.contains("--split") {
+            for base in [CardID(.limits), CardID(.claude)] {
+                settings.setFilter(.codex, for: base)
+                if let copy = settings.duplicate(base) {
+                    settings.setFilter(.claude, for: copy)
+                    if base.kind == .limits { settings.toggleLimitStyle(for: copy) }
+                }
+            }
+        }
+        if CommandLine.arguments.contains("--nested"),
+           let inner = settings.group(CardID(.memory), with: CardID(.disk)),
+           let group = settings.group(CardID(.cpu), with: inner) {
+            settings.setAppearance(CardAppearance(name: "System", symbol: "desktopcomputer"), for: group)
+            settings.setAppearance(CardAppearance(name: "Storage & RAM"), for: inner)
+            if CommandLine.arguments.contains("--slider") {
+                settings.setSlider(true, for: inner)
+                settings.setSlider(true, for: group)
+                settings.selectSlide(inner, in: group)
+            }
+            settings.setWidth(2, of: group)
+            settings.toggleTall(group)
+        }
         if CommandLine.arguments.contains("--edit") {
             settings.isEditing = true
-            settings.setShown(.disk, false)
-            settings.setWidth(2, of: .claude)
-            settings.selected = .claude
+            settings.setShown(CardID(.disk), false)
+            settings.setWidth(2, of: CardID(.claude))
+            settings.selected = CardID(.claude)
         }
-        let view = DashboardView(model: model, settings: settings).frame(width: 1512, height: 944)
+        if live {
+            model.start(settings: settings)
+            RunLoop.main.run(until: Date().addingTimeInterval(9))
+        }
+        let small = CommandLine.arguments.contains("--compact")
+        let view = DashboardView(model: model, settings: settings)
+            .frame(width: small ? 1200 : 1512, height: small ? 750 : 944)
         let renderer = ImageRenderer(content: view)
         renderer.scale = 1
         guard let image = renderer.cgImage,
@@ -61,8 +87,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         status.menu = menu
         NotificationCenter.default.addObserver(self, selector: #selector(refresh),
                                                name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        settings.onLevelChange = { [weak self] in self?.refresh() }
+        model.onClaudeDemand = { active in
+            let flag = FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent("Library/Caches/io.github.yanbox.Yanbox-claude.pid")
+            if active {
+                let pid = String(ProcessInfo.processInfo.processIdentifier) + "\n"
+                try? Data(pid.utf8).write(to: flag, options: .atomic)
+            } else {
+                try? FileManager.default.removeItem(at: flag)
+            }
+        }
+        model.githubEnabled = UserDefaults.standard.bool(forKey: "githubEnabled")
         refresh()
     }
+
+    func applicationWillTerminate(_ notification: Notification) { model.stop() }
 
     // MARK: Panel
 
@@ -106,7 +146,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             p.setFrame(frame, display: true)
         }
         p.orderFrontRegardless()
-        model.start()
+        model.start(settings: settings)
+    }
+
+    @objc private func toggleGitHub() {
+        model.githubEnabled.toggle()
+        UserDefaults.standard.set(model.githubEnabled, forKey: "githubEnabled")
     }
 
     // MARK: Menu
@@ -129,17 +174,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(submenu(L("Display", "Ekran"), displays))
 
         let cards = NSMenu()
-        for c in CardKind.allCases {
-            cards.addItem(item(c.title, #selector(toggleCard), on: settings.isShown(c), value: c.rawValue))
+        for c in settings.libraryCards {
+            cards.addItem(item(settings.appearance(for: c).title(c), #selector(toggleCard), on: settings.isShown(c), value: c.rawValue))
         }
         menu.addItem(submenu(L("Cards", "Kartlar"), cards))
 
+        menu.addItem(item(L("Sync GitHub via gh", "GitHub’ı gh ile eşitle"), #selector(toggleGitHub), on: model.githubEnabled))
         if panel != nil {
             menu.addItem(item(L("Customize on the panel", "Panelde özelleştir"), #selector(toggleEditing), on: settings.isEditing))
         }
 
         menu.addItem(.separator())
         menu.addItem(item(L("Only with a second display", "Yalnızca ikinci ekran bağlıyken"), #selector(toggleSecond), on: settings.onlyWithSecondDisplay))
+        menu.addItem(item(L("Auto-hide bottom bar", "Alt çubuğu otomatik gizle"), #selector(toggleBar), on: settings.autoHideBar))
         menu.addItem(item(L("Keep above other windows", "Diğer pencerelerin üstünde tut"), #selector(toggleTop), on: settings.alwaysOnTop))
         if Bundle.main.bundleIdentifier != nil {
             menu.addItem(item(L("Open at login", "Oturum açılınca başlat"), #selector(toggleLogin), on: SMAppService.mainApp.status == .enabled))
@@ -166,9 +213,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func pickDisplay(_ i: NSMenuItem) { settings.displayID = i.representedObject as? String; refresh() }
     @objc private func toggleEditing() { settings.isEditing.toggle() }
     @objc private func toggleSecond() { settings.onlyWithSecondDisplay.toggle(); refresh() }
-    @objc private func toggleTop() { settings.alwaysOnTop.toggle(); refresh() }
+    @objc private func toggleBar() { settings.autoHideBar.toggle() }
+    @objc private func toggleTop() { settings.alwaysOnTop.toggle() }
     @objc private func toggleCard(_ i: NSMenuItem) {
-        guard let id = i.representedObject as? String, let card = CardKind(rawValue: id) else { return }
+        guard let id = i.representedObject as? String, let card = CardID(rawValue: id) else { return }
         settings.setShown(card, !settings.isShown(card))
     }
     @objc private func toggleLogin() {

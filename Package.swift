@@ -6,7 +6,8 @@ let package = Package(
     platforms: [.macOS(.v14)],
     targets: [
         .target(name: "YanboxCore"),
-        .executableTarget(name: "Yanbox", dependencies: ["YanboxCore"]),
+        .executableTarget(name: "Yanbox", dependencies: ["YanboxCore"], resources: [.copy("Logos")]),
+        .testTarget(name: "YanboxTests", dependencies: ["Yanbox"]),
         .testTarget(name: "YanboxCoreTests", dependencies: ["YanboxCore"]),
     ]
 )
