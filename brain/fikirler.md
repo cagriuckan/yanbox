@@ -11,7 +11,7 @@
 
 - Kartın kenarından sürükleyerek boyutlandırma.
 - Birden çok sayfa veya hazır düzenler.
-- Yayın: GitHub deposu ve sürümü, Homebrew. Başka Mac'lerde uyarısız açılması için Apple imzası ve onayı gerekir.
+- Yayın: hazır uygulama sürümü, Homebrew. Başka Mac'lerde uyarısız açılması için Apple imzası ve onayı gerekir.
 
 ## Yapmayacağız
 

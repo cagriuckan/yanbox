@@ -1,6 +1,6 @@
 # Durum
 
-Son güncelleme: 2026-12-26 · Sürüm: 0.1.0 (yayınlanmadı; git deposu yalnızca yerel, GitHub'da değil)
+Son güncelleme: 2026-12-26 · Sürüm: 0.1.0 (kod [GitHub'da](https://github.com/cagriuckan/yanbox) açık; hazır uygulama sürümü yok)
 
 ## Çalışan
 

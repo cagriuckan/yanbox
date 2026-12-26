@@ -14,6 +14,8 @@ and the panel goes away.
 Needs macOS 14 or later and Xcode 15 or later. Keep the MacBook's lid open.
 
 ```sh
+git clone https://github.com/cagriuckan/yanbox.git
+cd yanbox
 scripts/build-app.sh
 open dist/Yanbox.app
 ```
