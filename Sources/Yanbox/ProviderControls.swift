@@ -1,4 +1,5 @@
 import SwiftUI
+import YanboxCore
 
 private enum Logos {
     static let images: [String: NSImage] = {
@@ -71,7 +72,28 @@ struct ProviderControls: View {
                             .background(.white.opacity(current == provider ? 0.10 : 0), in: RoundedRectangle(cornerRadius: 8))
                         }
                     }
-                }.buttonStyle(.plain).frame(width: 186).padding(8).environment(\.colorScheme, .dark)
+                    if card.kind == .limits && current != .codex {
+                        Divider().padding(.vertical, 5)
+                        Text(L("Read Claude limits from", "Claude limiti kaynağı")).font(.caption).foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 8)
+                        ForEach(ClaudeSource.allCases, id: \.self) { source in
+                            let selected = settings.claudeSource(for: card) == source
+                            Button {
+                                settings.setClaudeSource(source, for: card)
+                                showing = false
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Image(systemName: source.symbol).frame(width: 19)
+                                    Text(source.label)
+                                    Spacer()
+                                    if selected { Image(systemName: "checkmark").foregroundStyle(.cyan) }
+                                }
+                                .padding(8).contentShape(Rectangle())
+                                .background(.white.opacity(selected ? 0.10 : 0), in: RoundedRectangle(cornerRadius: 8))
+                            }
+                        }
+                    }
+                }.buttonStyle(.plain).frame(width: 212).padding(8).environment(\.colorScheme, .dark)
             }
             Button { settings.duplicate(card) } label: {
                 Image(systemName: "plus.square.on.square").font(.system(size: 16))

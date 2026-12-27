@@ -10,7 +10,7 @@ SwiftPM package for macOS 14+ with no external dependencies.
 |---|---|
 | `DisplayPicker.swift` | Select the panel display and decide when to hide it |
 | `BentoLayout.swift` | Place cards and fill gaps |
-| `GridDrop.swift` | Calculate drop targets and previews for swaps and placement on four sides |
+| `GridDrop.swift` | Decide whether a drag groups or sorts, and calculate the sorted layout |
 | `Metrics.swift` | Read CPU, memory, disk, network, battery and process metrics |
 | `ClaudeSessions.swift` | Infer session status from logs in `~/.claude/projects` |
 | `ChatIndex.swift` | Read Codex chat titles from SQLite in read-only mode |
@@ -31,11 +31,11 @@ SwiftPM package for macOS 14+ with no external dependencies.
 | `ProviderControls.swift` | Provider filters, duplication and local SVG logos |
 | `LimitView.swift` | Adapt rings and bars to the provider and available space |
 | `BarVisibility.swift` | Handle local pointer entry and exit at the bottom edge of the panel |
-| `DashboardBar.swift` | Bottom toolbar, card list, theme and sizing |
+| `DashboardBar.swift` | Bottom toolbar, card list, theme and the **…** menu |
 | `Appearance.swift` | Card style, glass surfaces, theme and local background images |
 | `StyleWindow.swift` | Separate panel with keyboard focus for name, icon and colour settings |
 | `NestedGrid.swift` | Nested grid and slider views, group editor and context menu actions |
-| `DashboardView.swift` | Cards, grid and Customize mode |
+| `DashboardView.swift` | Cards, grid, dragging and resizing in Customize mode |
 
 ## Data flow
 
@@ -54,7 +54,11 @@ and multiple parents.
 
 1. Place each card in order in the first free space that fits.
 2. Grow automatically sized cards into gaps first, then cards with explicit sizes if necessary.
-3. If a gap remains, reduce the last double-height card to a single row.
+3. If a gap remains, return the last card with an uneven height to a normal row.
+4. Move the lines between cards until chosen sizes are as close as possible to the request. Adjacent automatic cards share their space equally.
+
+Widths are in twelfths of the panel and heights in thirds of a normal row. `cardSpans` stores them. The older
+`cardSizes` key, in quarters and whole rows, is only read to convert earlier layouts.
 
 ## Adding a card
 

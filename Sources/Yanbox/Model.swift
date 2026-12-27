@@ -52,7 +52,7 @@ struct Sample: Sendable {
     var up: Double?
     var battery: BatteryState?
     var processes: [ProcessUsage]?
-    var claudeLimits: ClaudeLimits?
+    var claudeLimits: [ClaudeSource: ClaudeLimits]?
     var codex: CodexReading?
     var sessions: [ClaudeSession]?
 }
@@ -73,9 +73,7 @@ final class DashboardModel {
     var processes: [ProcessUsage] = []
     var sessions: [ClaudeSession] = []
 
-    var claudeQuotas: [Quota] = []
-    var claudeMeasured: Date?
-    var claudeSnapshot = false
+    var claudeLimits: [ClaudeSource: ClaudeLimits] = [:]
     var quotas: [Quota] = []
     var measured: Date?
     var reviews: ReviewQueue?
@@ -152,7 +150,7 @@ final class DashboardModel {
         if !sources.contains(.cpu) { cpuHistory = []; cpu = 0 }
         if !sources.contains(.network) { downHistory = []; down = 0; up = 0 }
         if !sources.contains(.codexLimits) { quotas = []; measured = nil }
-        if !sources.contains(.claudeLimits) { claudeQuotas = []; claudeMeasured = nil }
+        if !sources.contains(.claudeLimits) { claudeLimits = [:] }
         if !sources.contains(.codexChats) { sessions.removeAll { $0.tool == "Codex" } }
         if !sources.contains(.claudeChats) { sessions.removeAll { $0.tool == "Claude Code" } }
         guard let interval = sources.map(\.interval).min() else { return }
@@ -189,11 +187,7 @@ final class DashboardModel {
             quotas = reading.quotas
             measured = reading.measured
         }
-        if let reading = s.claudeLimits {
-            claudeQuotas = reading.quotas
-            claudeMeasured = reading.measured
-            claudeSnapshot = reading.desktopSnapshot
-        }
+        if let readings = s.claudeLimits { claudeLimits = readings }
     }
 
     private func push(_ v: Double, to history: inout [Double]) {
@@ -225,9 +219,9 @@ final class DashboardModel {
             ClaudeSession(id: "3", title: L("Add a usage chart", "Kullanım grafiği ekle"), state: .working, lastActivity: now, tool: "Codex"),
             ClaudeSession(id: "4", title: L("Test the new filters", "Yeni filtreleri test et"), state: .working, lastActivity: now)
         ]
-        m.claudeMeasured = now
-        m.claudeQuotas = [Quota(minutes: 300, remaining: 0.72, reset: now.addingTimeInterval(10000)),
-                          Quota(minutes: 10080, remaining: 0.45, reset: now.addingTimeInterval(495000))]
+        let claude = ClaudeLimits(quotas: [Quota(minutes: 300, remaining: 0.72, reset: now.addingTimeInterval(10000)),
+                                           Quota(minutes: 10080, remaining: 0.45, reset: now.addingTimeInterval(495000))], measured: now)
+        m.claudeLimits = Dictionary(uniqueKeysWithValues: ClaudeSource.allCases.map { ($0, claude) })
         m.measured = now
         m.quotas = [Quota(minutes: 300, remaining: 0.18, reset: now.addingTimeInterval(4800)),
                     Quota(minutes: 10080, remaining: 0.64, reset: now.addingTimeInterval(280000))]
@@ -276,6 +270,19 @@ final class AppSettings {
         LimitStyle(rawValue: styles[card.rawValue] ?? "") ?? .rings
     }
 
+    private var claudeSources: [String: String] {
+        didSet { store.set(claudeSources, forKey: "claudeSources") }
+    }
+
+    func claudeSource(for card: CardID) -> ClaudeSource {
+        ClaudeSource(rawValue: claudeSources[card.rawValue] ?? "") ?? .automatic
+    }
+
+    func setClaudeSource(_ source: ClaudeSource, for card: CardID) {
+        guard card.kind == .limits else { return }
+        claudeSources[card.rawValue] = source.rawValue
+    }
+
     func toggleLimitStyle(for card: CardID) {
         guard card.kind == .limits else { return }
         styles[card.rawValue] = limitStyle(for: card).alternate.rawValue
@@ -303,6 +310,7 @@ final class AppSettings {
         sizes[copy] = sizes[card]
         appearances[copy.rawValue] = appearances[card.rawValue]
         styles[copy.rawValue] = styles[card.rawValue]
+        claudeSources[copy.rawValue] = claudeSources[card.rawValue]
         setFilter(filter(for: card), for: copy)
         if isEditing { selected = copy }
         return copy
@@ -316,6 +324,9 @@ final class AppSettings {
         didSet { store.set(slides, forKey: "groupSlides") }
     }
 
+    /// Which way the last slide change went: 1 for later, -1 for earlier.
+    @ObservationIgnored var slideDirections: [CardID: Int] = [:]
+
     func isSlider(_ group: CardID) -> Bool { slides[group.rawValue] != nil }
 
     func setSlider(_ enabled: Bool, for group: CardID) {
@@ -327,6 +338,8 @@ final class AppSettings {
     func selectSlide(_ child: CardID, in group: CardID) {
         guard isSlider(group), availableChildren(group).contains(child),
               slides[group.rawValue] != child.rawValue else { return }
+        let items = availableChildren(group), old = visibleChildren(group).first
+        slideDirections[group] = (items.firstIndex(of: child) ?? 0) < (old.flatMap(items.firstIndex) ?? 0) ? -1 : 1
         slides[group.rawValue] = child.rawValue
         onSamplingChange?()
     }
@@ -379,7 +392,12 @@ final class AppSettings {
     func moveChild(_ child: CardID, by offset: Int) {
         guard let group = parent(of: child), var items = groups[group],
               let index = items.firstIndex(of: child), items.indices.contains(index + offset) else { return }
-        items.swapAt(index, index + offset)
+        // Step over hidden members, otherwise the move looks like it did nothing.
+        var target = index + offset
+        while items.indices.contains(target), !visible(items[target], hasBattery: hasBattery) { target += offset }
+        if !items.indices.contains(target) { target = index + offset }
+        items.remove(at: index)
+        items.insert(child, at: target)
         groups[group] = items
         onSamplingChange?()
     }
@@ -389,8 +407,13 @@ final class AppSettings {
         if items.count <= 2 { ungroup(parent); return }
         groups[parent] = items.filter { $0 != child }
         if slides[parent.rawValue] == child.rawValue { slides[parent.rawValue] = groups[parent]?.first?.rawValue }
-        order.removeAll { $0 == child }
-        order.insert(child, at: (order.firstIndex(of: parent) ?? 0) + 1)
+        // Leaving a nested group moves the card up one level, as dissolving a pair does.
+        if let outer = self.parent(of: parent), let index = groups[outer]?.firstIndex(of: parent) {
+            groups[outer]?.insert(child, at: index + 1)
+        } else {
+            order.removeAll { $0 == child }
+            order.insert(child, at: (order.firstIndex(of: parent) ?? 0) + 1)
+        }
         onSamplingChange?()
     }
 
@@ -419,7 +442,7 @@ final class AppSettings {
 
     func gridLayout(sizes: [CardSize?], size: CGSize) -> BentoLayout {
         let matches = gridShape.count == 3 && gridShape[0] == sizes.count &&
-            gridShape[1] == (size.width < size.height ? 1 : 0) && sizes.allSatisfy { ($0?.width ?? 1) == 1 }
+            gridShape[1] == (size.width < size.height ? 1 : 0)
         return BentoLayout(sizes: sizes, width: size.width, height: size.height,
                            preferredColumns: matches ? gridShape[2] : nil)
     }
@@ -428,12 +451,25 @@ final class AppSettings {
         let visible = Set(cards)
         let slots = order.indices.filter { visible.contains(order[$0]) }
         guard slots.map({ order[$0] }) == cards, plan.order.count == cards.count else { return }
-        if layout.columns != plan.layout.columns {
-            gridShape = [cards.count, size.width < size.height ? 1 : 0, plan.layout.columns]
+        if layout.shape != plan.layout.shape {
+            gridShape = [cards.count, size.width < size.height ? 1 : 0, plan.layout.shape]
         }
         var updated = order
         for (slot, index) in zip(slots, plan.order) { updated[slot] = cards[index] }
         if updated != order { order = updated }
+    }
+
+    /// Saves a layout made by moving the line between cards.
+    func applyMove(_ moved: BentoLayout, from layout: BentoLayout, cards: [CardID], size: CGSize) {
+        let slots = order.indices.filter { cards.contains(order[$0]) }
+        guard moved != layout, slots.map({ order[$0] }) == cards, moved.cells.count == cards.count else { return }
+        let result = moved.arrangement(from: layout, sizes: cards.map { sizes[$0] }, width: size.width, height: size.height)
+        var updated = order
+        for (slot, index) in zip(slots, result.order) { updated[slot] = cards[index] }
+        if updated != order { order = updated }
+        var chosen = sizes
+        for (card, size) in zip(cards, result.sizes) { chosen[card] = size }
+        sizes = chosen
     }
 
     private var hidden: Set<String> { didSet { store.set(Array(hidden), forKey: "hiddenCards") } }
@@ -441,7 +477,7 @@ final class AppSettings {
     private(set) var sizes: [CardID: CardSize] {
         didSet {
             let plain = sizes.map { ($0.key.rawValue, [$0.value.width, $0.value.height]) }
-            store.set(Dictionary(uniqueKeysWithValues: plain), forKey: "cardSizes")
+            store.set(Dictionary(uniqueKeysWithValues: plain), forKey: "cardSpans")
         }
     }
     var displayID: String? { didSet { store.set(displayID, forKey: "displayID") } }
@@ -452,6 +488,12 @@ final class AppSettings {
     var isEditing = false { didSet { if !isEditing { selected = nil } } }
     var selected: CardID?
 
+    /// Opens Customize with this card selected.
+    func customize(_ card: CardID) {
+        isEditing = true
+        selected = card
+    }
+
     init(store: UserDefaults = .standard) {
         self.store = store
         gridShape = store.array(forKey: "gridShape") as? [Int] ?? []
@@ -460,6 +502,7 @@ final class AppSettings {
         appearances = store.data(forKey: "cardAppearances").flatMap {
             try? JSONDecoder().decode([String: CardAppearance].self, from: $0)
         } ?? [:]
+        claudeSources = store.dictionary(forKey: "claudeSources") as? [String: String] ?? [:]
         styles = store.dictionary(forKey: "limitStyles") as? [String: String] ?? [:]
         filters = store.dictionary(forKey: "providerFilters") as? [String: String] ?? [:]
         hidden = Set(store.stringArray(forKey: "hiddenCards") ?? [])
@@ -496,8 +539,13 @@ final class AppSettings {
         groups = tree
         order = restored.filter { seen.insert($0).inserted && ($0.kind != .group || tree[$0] != nil) }
         var sizes: [CardID: CardSize] = [:]
-        for (key, value) in store.dictionary(forKey: "cardSizes") as? [String: [Int]] ?? [:] {
-            if let card = CardID(rawValue: key), value.count == 2 { sizes[card] = CardSize(width: value[0], height: value[1]) }
+        let spans = store.dictionary(forKey: "cardSpans") as? [String: [Int]]
+        // Earlier versions saved quarters of the panel and whole rows.
+        let scale = spans == nil ? 3 : 1
+        for (key, value) in spans ?? store.dictionary(forKey: "cardSizes") as? [String: [Int]] ?? [:] {
+            if let card = CardID(rawValue: key), value.count == 2 {
+                sizes[card] = CardSize(width: value[0] * scale, height: value[1] * scale)
+            }
         }
         self.sizes = sizes
         displayID = store.string(forKey: "displayID")
@@ -521,6 +569,28 @@ final class AppSettings {
 
     func isShown(_ card: CardID) -> Bool { !hidden.contains(card.rawValue) }
 
+    /// Whether the card can appear on the panel: neither it, a containing group nor all of its members are hidden.
+    /// An inactive slide counts, since its slider is on the panel.
+    func isOnPanel(_ card: CardID) -> Bool {
+        var item: CardID? = card
+        while let current = item {
+            if !isShown(current) { return false }
+            item = parent(of: current)
+        }
+        return hasShownMember(card)
+    }
+
+    private func hasShownMember(_ card: CardID) -> Bool {
+        groups[card]?.contains { isShown($0) && hasShownMember($0) } ?? true
+    }
+
+    private func showMembers(of card: CardID) {
+        for child in groups[card] ?? [] {
+            hidden.remove(child.rawValue)
+            showMembers(of: child)
+        }
+    }
+
     func setShown(_ card: CardID, _ shown: Bool) {
         if !shown && card.isCopy {
             order.removeAll { $0 == card }
@@ -528,26 +598,27 @@ final class AppSettings {
             filters[card.rawValue] = nil
             appearances[card.rawValue] = nil
             styles[card.rawValue] = nil
+            claudeSources[card.rawValue] = nil
         } else if shown {
             var item: CardID? = card
             while let current = item {
                 hidden.remove(current.rawValue)
                 item = parent(of: current)
             }
+            // Members removed one by one would leave the group with nothing to show.
+            if !hasShownMember(card) { showMembers(of: card) }
         } else { hidden.insert(card.rawValue) }
-        if !shown, selected == card { selected = nil }
+        if !shown, let selected, !cards(hasBattery: hasBattery).contains(selected) { self.selected = nil }
         onSamplingChange?()
     }
 
     /// nil gives the width back to the automatic layout.
     func setWidth(_ width: Int?, of card: CardID) {
-        sizes[card] = width.map { CardSize(width: $0, height: sizes[card]?.height ?? 1) }
+        sizes[card] = width.map { CardSize(width: $0, height: sizes[card]?.height ?? CardSize.row) }
     }
 
-    func toggleTall(_ card: CardID) {
-        let size = sizes[card] ?? CardSize(width: 1, height: 1)
-        sizes[card] = CardSize(width: size.width, height: size.height == 2 ? 1 : 2)
-    }
+    /// nil gives the whole size back to the automatic layout.
+    func setSize(_ size: CardSize?, of card: CardID) { sizes[card] = size }
 
     func resetLayout() {
         gridShape = []
@@ -556,6 +627,7 @@ final class AppSettings {
         filters = [:]
         appearances = [:]
         styles = [:]
+        claudeSources = [:]
         hidden = []
         order = CardKind.baseKinds.map { CardID($0) }
         sizes = [:]

@@ -7,6 +7,7 @@ extension AppSettings {
         guard items.count > 1, let active = visibleChildren(group).first,
               let index = items.firstIndex(of: active) else { return }
         selectSlide(items[(index + step + items.count) % items.count], in: group)
+        slideDirections[group] = step // Wrapping round keeps the direction of the step.
     }
 
     func groupLabel(_ card: CardID) -> String {
@@ -18,7 +19,7 @@ extension AppSettings {
     }
 
     func candidates(for card: CardID) -> [CardID] {
-        libraryCards.filter { $0 != card && $0.kind.canGroup && parent(of: $0) == nil && isShown($0) }
+        libraryCards.filter { $0 != card && $0.kind.canGroup && parent(of: $0) == nil && isOnPanel($0) }
     }
 }
 
@@ -27,7 +28,8 @@ struct GroupActions: View {
     let settings: AppSettings
 
     @ViewBuilder var body: some View {
-        if let parent = settings.parent(of: card), let members = settings.groups[parent] {
+        if let parent = settings.parent(of: card) {
+            let members = settings.availableChildren(parent)
             Button(L("Move earlier", "Öne taşı")) { settings.moveChild(card, by: -1) }
                 .disabled(members.first == card)
             Button(L("Move later", "Arkaya taşı")) { settings.moveChild(card, by: 1) }
@@ -38,7 +40,7 @@ struct GroupActions: View {
                 ForEach(settings.candidates(for: card)) { candidate in
                     Button(settings.groupLabel(candidate)) { settings.group(card, with: candidate) }
                 }
-            }
+            }.disabled(settings.candidates(for: card).isEmpty)
         }
         if card.kind == .group {
             Button(settings.isSlider(card) ? L("Switch to grid", "Izgaraya geç") : L("Switch to slider", "Slayta geç")) {
@@ -119,7 +121,12 @@ struct GroupEditor: View {
         let look = settings.appearance(for: item)
         Image(systemName: look.symbol.isEmpty ? item.kind.symbol : look.symbol).frame(width: 20)
         Text(settings.groupLabel(item)).lineLimit(1)
+            .foregroundStyle(settings.isShown(item) ? .primary : .secondary)
         Spacer(minLength: 0)
+        if !settings.isShown(item) {
+            Button { settings.setShown(item, true) } label: { Image(systemName: "eye.slash") }
+                .help(L("Hidden. Click to show.", "Gizli. Göstermek için tıkla."))
+        }
     }
 }
 
@@ -152,9 +159,9 @@ struct NestedGrid: View {
                                 let delta = drag.translation
                                 guard abs(delta.width) > max(32, abs(delta.height)) else { return }
                                 settings.stepSlide(in: group, by: delta.width < 0 ? 1 : -1)
-                            }, including: settings.isSlider(group) && !settings.isEditing && child.kind != .group ? .all : .subviews)
+                            }, including: settings.isSlider(group) && !settings.isEditing && settings.availableChildren(group).count > 1 ? .all : .subviews)
                             .offset(x: rect.minX, y: rect.minY)
-                            .transition(.asymmetric(insertion: .offset(x: 16).combined(with: .opacity), removal: .identity))
+                            .transition(.asymmetric(insertion: .offset(x: 16 * CGFloat(settings.slideDirections[group] ?? 1)).combined(with: .opacity), removal: .identity))
                     }
                 }
                 .frame(width: size.width, height: size.height, alignment: .topLeading)

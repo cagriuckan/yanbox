@@ -24,13 +24,16 @@ No second display at hand? `swift run Yanbox --window` opens the panel in a norm
 
 ## Customize
 
-Move the pointer to the bottom edge of the panel to reveal the floating bar. Click the rectangle icon
-next to the pin to keep the bar visible, or toggle **Auto-hide bottom bar** in the menu bar.
+Move the pointer to the bottom edge of the panel to reveal the floating bar. Choose **…** and
+**Keep bar visible** to pin it, or toggle **Auto-hide bottom bar** in the menu bar.
 The panel remembers this preference. The bar stays open while customizing or using its popovers.
 
-- **Cards** shows or hides cards. **Theme** changes the panel backdrop. The pin keeps the panel above other windows.
-- **Customize** lets you select a card, change its width or height in the bar, drag it to move it or click × to remove it.
-- Select **Style** after choosing a card, or right-click a card and choose **Card appearance**.
+- **Cards** shows or hides cards. **Theme** changes the panel backdrop. **…** also keeps the panel above other windows and resets the cards.
+- Right-click or press and hold a card to customize it. Pull its bottom-right corner to resize it, drag it to move it or click × to remove it.
+  Drag the grip in the gap between cards to resize the cards on both sides without moving the others.
+  Double-click the corner to return to the automatic size.
+  Click **Done** or the space around the cards to finish.
+- Select **Style** after choosing a card, or right-click a card again and choose **Card appearance**.
   Enter a name, choose an icon and tint, then pick Glass, Gradient, Solid or Image. Save applies the preview.
   Each copy has its own style. Reset style affects only the selected card.
 - Image backgrounds use the original local file. Keep it in place. Yanbox stores its path in local preferences.
@@ -41,19 +44,20 @@ Use the menu bar icon to choose the display and cards, keep the panel above othe
 
 ## Moving cards
 
-In **Customize**, drop on the centre of a card to swap places. Drop near its left, right,
-top or bottom edge to place the dragged card on that side. The dashed outline previews
-the final position. If **No space** appears, resize a card or choose another edge.
+While customizing, drag a card towards the edge of another one and pause. The other cards move along to make room,
+and the dashed outline shows where the card will land. Release to keep the new order.
+
+Drop a card on the middle of another to group them, or on a group to add it. AI and GitHub cards cannot be grouped.
 
 ## Nested core cards
 
-Choose **Customize**, select a core card, then **Group**. You can also use **Group with**
-from the card’s context menu. Clock, CPU, memory, network, top processes, disk and battery
+While customizing, drop one core card on another, or select a card and choose **Group**.
+You can also right-click it and use **Group with**. Clock, CPU, memory, network, top processes, disk and battery
 can be grouped. Select an existing group as a member to nest it.
 
 Use **Group** to add, reorder or detach members, or **Ungroup** to dissolve the container.
 Choose **Grid** to show all members or **Slider** to show one at a time. Switch slides
-with the header arrows or dots, or drag a single card horizontally outside Customize.
+with the header arrows or dots, or drag the slide horizontally when you are not customizing.
 Nested groups have their own controls. Each slider remembers its selection across launches.
 Only the visible slide and its visible descendants collect data.
 
@@ -79,12 +83,13 @@ English is the default. Launch with `--tr` for Turkish.
   “AI replied” marks a completed reply, even if already read. “Waiting for you” indicates a question. Silent tasks can show an unknown state. The panel checks up to
   five Claude Code and eight Codex logs every two seconds.
 - AI limits shows remaining percentages and time until reset. The last update comes from the local provider data.
-  Expired windows disappear. Codex usage comes from its local logs. For Claude, the newest available
+  An expired window shows “–” while the other one is current. Codex usage comes from its local logs. For Claude, the newest available
   eligible reading wins. When Desktop is configured, Yanbox checks its active account and organization.
-  It ignores terminal readings from other accounts and ignores history from before an observed account switch.
+  In **Automatic**, it ignores terminal readings from other accounts and ignores history from before an observed account switch.
   Claude Desktop's local plan usage history is shown as **Cached** with the age of the
-  observation. It has no reset times and may lag behind actual usage. A cached reading is dropped
-  once its age reaches the window length. For Claude Code in the terminal, the optional
+  observation. It has no reset times and may lag behind actual usage. A cached window expires
+  once its age reaches the window length. The filter button also picks the source on each card: Automatic, Claude app or
+  Terminal. Duplicate the card to see two accounts side by side. For Claude Code in the terminal, the optional
   [status line adapter](scripts/claude-limits.sh) requires /usr/bin/jq. Set the Claude Code statusLine command
   to the absolute path of the executable script if you have no existing status line. While a visible card requests Claude limits, it displays remaining
   usage in the terminal and saves only percentages and reset times to ~/.claude/yanbox/limits.json.

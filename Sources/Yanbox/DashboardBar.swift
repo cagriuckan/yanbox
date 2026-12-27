@@ -5,13 +5,14 @@ struct DashboardBar: View {
     @State private var showingGroup = false
     @State private var showingCards = false
     @State private var showingThemes = false
+    @State private var showingMore = false
     @State private var confirming = false
 
     @State private var visibility = BarVisibility()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var heldOpen: Bool {
-        !settings.autoHideBar || settings.isEditing || showingThemes || showingCards || confirming
+        !settings.autoHideBar || settings.isEditing || showingThemes || showingCards || showingMore || showingGroup
     }
 
     var body: some View {
@@ -47,22 +48,9 @@ struct DashboardBar: View {
                 showingCards.toggle()
             }
             .popover(isPresented: $showingCards, arrowEdge: .top) { library }
-            control("paintpalette", L("Theme", "Tema"), active: showingThemes, label: !settings.isEditing) {
-                showingThemes.toggle()
-            }
-            .popover(isPresented: $showingThemes, arrowEdge: .top) { themes }
-            control("rectangle.bottomthird.inset.filled",
-                    settings.autoHideBar ? L("Keep bar visible", "Çubuğu sabit tut") : L("Auto-hide bar", "Çubuğu otomatik gizle"),
-                    active: !settings.autoHideBar) {
-                settings.autoHideBar.toggle()
-            }
-            control(settings.alwaysOnTop ? "pin.fill" : "pin", L("Keep on top", "Üstte tut"), active: settings.alwaysOnTop) {
-                settings.alwaysOnTop.toggle()
-            }
-            separator
             if settings.isEditing {
+                separator
                 if let card = settings.selected {
-                    let size = settings.sizes[card]
                     if card.kind.canGroup {
                         control("square.stack.3d.up", L("Group", "Grupla"), active: showingGroup, label: true) {
                             showingGroup.toggle()
@@ -73,42 +61,25 @@ struct DashboardBar: View {
                     control("paintbrush", L("Style", "Stil"), label: true) {
                         StyleWindow.show(card, settings: settings)
                     }
-                    separator
-                    control("arrow.up.left.and.arrow.down.right", L("Auto", "Oto"), active: size == nil) {
-                        settings.setWidth(nil, of: card)
-                    }
-                    ForEach(1...4, id: \.self) { width in
-                        Button(["¼","½","¾","1"][width - 1]) { settings.setWidth(width, of: card) }
-                            .font(.system(size: 16, weight: .medium))
-                            .buttonStyle(DockButton(active: size?.width == width))
-                            .help(L("Width", "Genişlik") + " · \(width)/4")
-                    }
-                    control("arrow.up.and.down", L("Double height", "Çift yükseklik"), active: size?.height == 2) {
-                        settings.toggleTall(card)
-                    }
                 } else {
-                    Text(L("Select a card to style or resize", "Stil ve boyut için kart seç"))
+                    Text(L("Drag to move, pull a corner or the gap between cards to resize", "Taşımak için sürükle, boyut için köşeden ya da kart arasından çek"))
                         .foregroundStyle(.secondary).padding(.horizontal, 10)
                 }
                 separator
-                control("arrow.counterclockwise", L("Reset cards", "Kartları sıfırla")) { confirming = true }
-                    .popover(isPresented: $confirming) {
-                        VStack(alignment: .leading, spacing: 12) {
-                            Text(L("Reset layout and card styles?", "Düzen ve kart stilleri sıfırlansın mı?")).font(.headline)
-                            Text(L("This also removes copies.", "Kopyalar da kaldırılacak.")).foregroundStyle(.secondary)
-                            HStack {
-                                Button(L("Cancel", "Vazgeç")) { confirming = false }
-                                Button(L("Reset", "Sıfırla"), role: .destructive) {
-                                    confirming = false
-                                    settings.resetLayout()
-                                }
-                            }
-                        }.padding(18)
-                    }
+            } else {
+                control("paintpalette", L("Theme", "Tema"), active: showingThemes, label: true) {
+                    showingThemes.toggle()
+                }
+                .popover(isPresented: $showingThemes, arrowEdge: .top) { themes }
             }
-            control(settings.isEditing ? "checkmark" : "slider.horizontal.3",
-                    settings.isEditing ? L("Done", "Bitti") : L("Customize", "Özelleştir"),
-                    active: settings.isEditing, label: true) { settings.isEditing.toggle() }
+            control("ellipsis", L("More", "Diğer"), active: showingMore) {
+                confirming = false
+                showingMore.toggle()
+            }
+            .popover(isPresented: $showingMore, arrowEdge: .top) { more }
+            if settings.isEditing {
+                control("checkmark", L("Done", "Bitti"), active: true, label: true) { settings.isEditing = false }
+            }
         }
         .font(.system(size: 14, weight: .medium))
         .foregroundStyle(.white)
@@ -129,6 +100,29 @@ struct DashboardBar: View {
                 if label { Text(text) }
             }.padding(.horizontal, label ? 11 : 0)
         }.buttonStyle(DockButton(active: active)).accessibilityLabel(text).help(text)
+    }
+
+    private var more: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if confirming {
+                Text(L("Reset layout and card styles?", "Düzen ve kart stilleri sıfırlansın mı?")).font(.headline)
+                Text(L("This also removes copies.", "Kopyalar da kaldırılacak.")).foregroundStyle(.secondary)
+                HStack {
+                    Button(L("Cancel", "Vazgeç")) { confirming = false }
+                    Button(L("Reset", "Sıfırla"), role: .destructive) {
+                        showingMore = false
+                        settings.resetLayout()
+                    }
+                }
+            } else {
+                Toggle(L("Keep bar visible", "Çubuğu sabit tut"), isOn: Binding(
+                    get: { !settings.autoHideBar }, set: { settings.autoHideBar = !$0 }))
+                Toggle(L("Keep above other windows", "Diğer pencerelerin üstünde tut"), isOn: Binding(
+                    get: { settings.alwaysOnTop }, set: { settings.alwaysOnTop = $0 }))
+                Divider()
+                Button(L("Reset cards…", "Kartları sıfırla…")) { confirming = true }
+            }
+        }.padding(18).fixedSize().environment(\.colorScheme, .dark)
     }
 
     private var themes: some View {
@@ -158,14 +152,14 @@ struct DashboardBar: View {
                 let kind = card.kind
                 let look = settings.appearance(for: card)
                 Button {
-                    settings.setShown(card, !settings.isShown(card))
+                    settings.setShown(card, !settings.isOnPanel(card))
                 } label: {
                     HStack {
                         Image(systemName: look.symbol.isEmpty ? kind.symbol : look.symbol).frame(width: 22)
                         Text(settings.groupLabel(card)).lineLimit(1)
                         Spacer()
-                        Image(systemName: settings.isShown(card) ? "checkmark.circle.fill" : "plus.circle")
-                            .foregroundStyle(settings.isShown(card) ? Color.mint : .secondary)
+                        Image(systemName: settings.isOnPanel(card) ? "checkmark.circle.fill" : "plus.circle")
+                            .foregroundStyle(settings.isOnPanel(card) ? Color.mint : .secondary)
                     }.padding(6).contentShape(Rectangle())
                 }.buttonStyle(.plain)
             }

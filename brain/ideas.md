@@ -8,7 +8,6 @@
 
 ## Later
 
-- Drag a card’s edge to resize it.
 - Support multiple pages or preset layouts.
 - Distribute a prebuilt app and a Homebrew package. Plan for Apple signing and notarization so the app opens without warnings on other Macs.
 

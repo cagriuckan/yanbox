@@ -45,13 +45,12 @@ enum Main {
                 settings.setSlider(true, for: group)
                 settings.selectSlide(inner, in: group)
             }
-            settings.setWidth(2, of: group)
-            settings.toggleTall(group)
+            settings.setSize(CardSize(width: 6, height: 6), of: group)
         }
         if CommandLine.arguments.contains("--edit") {
             settings.isEditing = true
             settings.setShown(CardID(.disk), false)
-            settings.setWidth(2, of: CardID(.claude))
+            settings.setWidth(6, of: CardID(.claude))
             settings.selected = CardID(.claude)
         }
         if live {
@@ -175,7 +174,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         let cards = NSMenu()
         for c in settings.libraryCards {
-            cards.addItem(item(settings.appearance(for: c).title(c), #selector(toggleCard), on: settings.isShown(c), value: c.rawValue))
+            cards.addItem(item(settings.appearance(for: c).title(c), #selector(toggleCard), on: settings.isOnPanel(c), value: c.rawValue))
         }
         menu.addItem(submenu(L("Cards", "Kartlar"), cards))
 
@@ -217,7 +216,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func toggleTop() { settings.alwaysOnTop.toggle() }
     @objc private func toggleCard(_ i: NSMenuItem) {
         guard let id = i.representedObject as? String, let card = CardID(rawValue: id) else { return }
-        settings.setShown(card, !settings.isShown(card))
+        settings.setShown(card, !settings.isOnPanel(card))
     }
     @objc private func toggleLogin() {
         do {

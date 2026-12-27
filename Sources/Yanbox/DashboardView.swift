@@ -13,7 +13,12 @@ struct DashboardView: View {
             .padding(.bottom, settings.autoHideBar && !settings.isEditing ? 18 : 74)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .overlay(alignment: .bottom) { DashboardBar(settings: settings) }
-        .background(Backdrop(theme: settings.theme))
+        .background {
+            // Clicking outside the cards leaves Customize.
+            Backdrop(theme: settings.theme)
+                .contentShape(Rectangle())
+                .onTapGesture { settings.isEditing = false }
+        }
         .environment(\.colorScheme, .dark)
         .environment(\.locale, appLocale)
         .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: settings.isEditing)
@@ -21,41 +26,104 @@ struct DashboardView: View {
 }
 
 struct CardGrid: View {
+    private struct Drag {
+        let card: CardID
+        let cards: [CardID]
+        var offset = CGSize.zero
+        /// The arrangement on screen. nil until the other cards make room.
+        var plan: GridDrop.Plan?
+        /// The card and side under the pointer, as positions in the arrangement on screen.
+        var drop: GridDrop?
+        /// Where the cards go next if the pointer stays on this side or lets go.
+        var next: GridDrop.Plan?
+    }
+
     static let spacing = 14.0
     let model: DashboardModel
     let settings: AppSettings
-    @State private var drag: (card: CardID, offset: CGSize, cards: [CardID], drop: GridDrop?, plan: GridDrop.Plan?)?
+    private struct Resize {
+        let card: CardID
+        /// The card's size on screen when the drag began, and the size of one grid step then.
+        let start: CardSize
+        let step: CGSize
+        let frame: CGSize
+        var size: CardSize
+    }
+
+    /// The line between cards being moved, and the layout it started from.
+    private struct Line {
+        let card: CardID
+        let edge: BentoLayout.Edge
+        let cards: [CardID]
+        let start: BentoLayout
+        var layout: BentoLayout
+    }
+
+    @State private var line: Line?
+    @State private var drag: Drag?
+    @State private var resize: Resize?
+    @State private var dwell: Task<Void, Never>?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let cards = settings.cards(hasBattery: settings.hasBattery)
         GeometryReader { geo in
-            let sizes = cards.map { settings.sizes[$0] }
-            let layout = settings.gridLayout(sizes: sizes, size: geo.size)
-            let rects = cards.indices.map { layout.rect($0, width: geo.size.width, height: geo.size.height, spacing: Self.spacing) }
+            let sizes = cards.map { card in
+                resize.flatMap { $0.card == card && $0.size != $0.start ? $0.size : nil } ?? settings.sizes[card]
+            }
+            let layout = line.flatMap { $0.cards == cards ? $0.layout : nil } ?? settings.gridLayout(sizes: sizes, size: geo.size)
+            let base = cards.indices.map { layout.rect($0, width: geo.size.width, height: geo.size.height, spacing: Self.spacing) }
+            let live = drag?.cards == cards ? drag : nil
+            let rects = shownRects(base, plan: live?.plan, size: geo.size)
             ZStack(alignment: .topLeading) {
                 ForEach(Array(cards.enumerated()), id: \.element) { i, card in
-                    let dragged = drag?.card == card
+                    let dragged = live?.card == card
+                    let rect = dragged ? base[i] : rects[i]
                     CardView(card: card, model: model, settings: settings)
-                        .overlay { if settings.isEditing { EditOverlay(card: card, settings: settings, isTarget: drag?.drop?.target == i) } }
-                        .frame(width: rects[i].width, height: rects[i].height)
+                        .overlay { if settings.isEditing { EditOverlay(card: card, settings: settings,
+                                                                                isTarget: live.map { $0.drop?.side == .onto && target($0) == i } ?? false,
+                                                                                resizing: resize?.card == card || line?.card == card ? share(layout.cells[i], rows: layout.rows) : nil,
+                                                                                resizeGesture: resizeGesture(card, frame: rect.size, rows: layout.rows, size: geo.size)) } }
+                        .overlay {
+                            // While customizing, a right-click opens the card's menu instead.
+                            if !settings.isEditing && !CommandLine.arguments.contains("--snapshot") {
+                                SecondaryClick { settings.customize(card) }
+                            }
+                        }
+                        .frame(width: rect.width, height: rect.height)
+                        .contentShape(Rectangle())
                         .scaleEffect(dragged ? 0.96 : 1)
                         .opacity(dragged ? 0.5 : 1)
-                        .offset(x: rects[i].minX + (dragged ? drag!.offset.width : 0),
-                                y: rects[i].minY + (dragged ? drag!.offset.height : 0))
+                        .offset(x: rect.minX + (live.map { dragged ? $0.offset.width : 0 } ?? 0),
+                                y: rect.minY + (live.map { dragged ? $0.offset.height : 0 } ?? 0))
                         .zIndex(dragged ? 1 : 0)
                         .onTapGesture { if settings.isEditing { settings.selected = card } }
-                        .gesture(dragGesture(i, cards: cards, rects: rects, sizes: sizes, layout: layout, size: geo.size), including: settings.isEditing ? .all : .subviews)
-                        .animation(reduceMotion || dragged ? nil : .snappy(duration: 0.3), value: rects[i])
+                        // Simultaneous, so a slide's own swipe does not hold it back.
+                        .simultaneousGesture(LongPressGesture(minimumDuration: 0.5).onEnded { _ in settings.customize(card) },
+                                             including: settings.isEditing ? .subviews : .all)
+                        .accessibilityAction(named: L("Customize", "Özelleştir")) { settings.customize(card) }
+                        .gesture(dragGesture(i, cards: cards, base: base, sizes: sizes, layout: layout, size: geo.size), including: settings.isEditing ? .all : .subviews)
+                        .animation(reduceMotion || dragged ? nil : .snappy(duration: 0.3), value: rect)
                 }
-                if let drag, drag.cards == cards, let drop = drag.drop {
-                    let rect = drag.plan.map {
-                        $0.layout.rect($0.destination, width: geo.size.width, height: geo.size.height, spacing: Self.spacing)
-                    } ?? rects[drop.target]
-                    dropGuide(drop.side, valid: drag.plan != nil)
-                        .frame(width: rect.width, height: rect.height)
-                        .offset(x: rect.minX, y: rect.minY)
-                        .allowsHitTesting(false).zIndex(2)
+                if settings.isEditing && live == nil {
+                    ForEach(Array(cards.enumerated()), id: \.element) { i, card in
+                        lineHandle(.right, i, cards: cards, layout: layout, rect: rects[i], size: geo.size)
+                        lineHandle(.bottom, i, cards: cards, layout: layout, rect: rects[i], size: geo.size)
+                    }
+                }
+                if let live, let source = cards.firstIndex(of: live.card) {
+                    // The slot the card falls into when released.
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .strokeBorder(.mint.opacity(0.8), style: StrokeStyle(lineWidth: 2, dash: [9, 5]))
+                        .frame(width: rects[source].width, height: rects[source].height)
+                        .offset(x: rects[source].minX, y: rects[source].minY)
+                        .allowsHitTesting(false)
+                    if let i = target(live), live.drop?.side == .onto {
+                        dropGuide(card: live.card, onto: cards[i])
+                            .frame(width: rects[i].width, height: rects[i].height)
+                            .offset(x: rects[i].minX, y: rects[i].minY)
+                            .allowsHitTesting(false).zIndex(2)
+                    }
                 }
                 if cards.isEmpty {
                     Text(L("Choose Cards below to add a card.", "Aşağıdaki Kartlar düğmesinden kart ekleyebilirsin."))
@@ -67,51 +135,187 @@ struct CardGrid: View {
         }
     }
 
-    private func dropGuide(_ side: GridDrop.Side, valid: Bool) -> some View {
-        let label: (String, String)
-        switch side {
-        case .swap: label = (L("Swap", "Takas"), "arrow.left.arrow.right")
-        case .left: label = (L("Left", "Sol"), "arrow.left")
-        case .right: label = (L("Right", "Sağ"), "arrow.right")
-        case .above: label = (L("Above", "Üst"), "arrow.up")
-        case .below: label = (L("Below", "Alt"), "arrow.down")
+    /// The card's share of the panel, shown while resizing.
+    private func share(_ cell: GridCell, rows: Int) -> String {
+        "\(Int((Double(cell.w) / Double(BentoLayout.columns) * 100).rounded())) × \(Int((Double(cell.h) / Double(max(1, rows)) * 100).rounded()))%"
+    }
+
+    /// A grip in the gap after a card. Dragging it resizes the cards on both sides.
+    @ViewBuilder private func lineHandle(_ edge: BentoLayout.Edge, _ i: Int, cards: [CardID], layout: BentoLayout,
+                                         rect: CGRect, size: CGSize) -> some View {
+        let cell = layout.cells[i], across = edge == .right
+        if across ? cell.x + cell.w < BentoLayout.columns : cell.y + cell.h < layout.rows {
+            let active = line?.card == cards[i] && line?.edge == edge
+            Capsule().fill(active ? Color.green : .white.opacity(0.55))
+                .frame(width: across ? 5 : 44, height: across ? 44 : 5)
+                .frame(width: across ? Self.spacing + 6 : rect.width, height: across ? rect.height : Self.spacing + 6)
+                .contentShape(Rectangle())
+                .modifier(ResizePointer(edge: edge))
+                .gesture(lineGesture(edge, i, cards: cards, layout: layout, size: size))
+                .help(L("Drag to resize the cards on both sides", "İki yandaki kartları boyutlandırmak için sürükle"))
+                .accessibilityHidden(true)
+                .offset(x: across ? rect.maxX - 3 : rect.minX, y: across ? rect.minY : rect.maxY - 3)
         }
+    }
+
+    private func lineGesture(_ edge: BentoLayout.Edge, _ i: Int, cards: [CardID], layout: BentoLayout, size: CGSize) -> some Gesture {
+        DragGesture(minimumDistance: 3, coordinateSpace: .named("grid"))
+            .onChanged { g in
+                var state = line?.cards == cards ? line! : Line(card: cards[i], edge: edge, cards: cards, start: layout, layout: layout)
+                let step = edge == .right ? (size.width + Self.spacing) / CGFloat(BentoLayout.columns)
+                    : (size.height + Self.spacing) / CGFloat(max(1, state.start.rows))
+                let distance = edge == .right ? g.translation.width : g.translation.height
+                guard let index = cards.firstIndex(of: state.card),
+                      let moved = state.start.moving(state.edge, of: index, by: Int((distance / step).rounded()),
+                                                     portrait: size.width < size.height) else { return }
+                state.layout = moved
+                settings.selected = state.card
+                line = state
+            }
+            .onEnded { _ in
+                if let line, line.cards == cards { settings.applyMove(line.layout, from: line.start, cards: cards, size: size) }
+                line = nil
+            }
+    }
+
+    /// Dragging the corner snaps to the grid's small steps. The other cards flow around the new size.
+    private func resizeGesture(_ card: CardID, frame: CGSize, rows: Int, size: CGSize) -> some Gesture {
+        DragGesture(minimumDistance: 3, coordinateSpace: .named("grid"))
+            .onChanged { g in
+                settings.selected = card
+                var state: Resize
+                if let resize, resize.card == card {
+                    state = resize
+                } else {
+                    let step = CGSize(width: (size.width + Self.spacing) / CGFloat(BentoLayout.columns),
+                                      height: (size.height + Self.spacing) / CGFloat(max(1, rows)))
+                    let start = Self.gridSize(frame, step: step)
+                    state = Resize(card: card, start: start, step: step, frame: frame, size: start)
+                }
+                state.size = Self.gridSize(CGSize(width: state.frame.width + g.translation.width,
+                                                  height: state.frame.height + g.translation.height), step: state.step)
+                // Moving the pointer sideways a little should not change the height, and the reverse.
+                if abs(g.translation.width) < state.step.width / 2 { state.size.width = state.start.width }
+                if abs(g.translation.height) < state.step.height / 2 { state.size.height = state.start.height }
+                resize = state
+            }
+            .onEnded { _ in
+                if let resize, resize.card == card, resize.size != resize.start { settings.setSize(resize.size, of: card) }
+                resize = nil
+            }
+    }
+
+    private static func gridSize(_ frame: CGSize, step: CGSize) -> CardSize {
+        CardSize(width: Int(((frame.width + spacing) / step.width).rounded()),
+                 height: Int(((frame.height + spacing) / step.height).rounded()))
+    }
+
+    /// Each card's rectangle while the others make room, in the original card order.
+    private func shownRects(_ base: [CGRect], plan: GridDrop.Plan?, size: CGSize) -> [CGRect] {
+        guard let plan, plan.order.count == base.count else { return base }
+        var rects = base
+        for (position, card) in plan.order.enumerated() {
+            rects[card] = plan.layout.rect(position, width: size.width, height: size.height, spacing: Self.spacing)
+        }
+        return rects
+    }
+
+    private func target(_ drag: Drag) -> Int? {
+        drag.drop.map { drag.plan?.order[$0.target] ?? $0.target }
+    }
+
+    private func dropGuide(card: CardID, onto other: CardID) -> some View {
+        let valid = card.kind.canGroup && other.kind.canGroup
+        let text = !valid ? L("Can’t group", "Gruplanamaz")
+            : other.kind == .group ? L("Add to group", "Gruba ekle") : L("Group", "Grupla")
         let color: Color = valid ? .mint : .orange
         let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
         return shape.fill(color.opacity(0.2))
             .overlay(shape.strokeBorder(color, style: StrokeStyle(lineWidth: 3, dash: [9, 5])))
             .overlay {
-                Label(valid ? label.0 : L("No space", "Yer yok"), systemImage: valid ? label.1 : "nosign")
+                Label(text, systemImage: valid ? "square.stack.3d.up" : "nosign")
                     .font(.headline).padding(10).background(color, in: Capsule()).foregroundStyle(.black)
             }
     }
 
-    private func dragGesture(_ source: Int, cards: [CardID], rects: [CGRect], sizes: [CardSize?],
+    private func dragGesture(_ source: Int, cards: [CardID], base: [CGRect], sizes: [CardSize?],
                              layout: BentoLayout, size: CGSize) -> some Gesture {
-        func preview(_ g: DragGesture.Value) -> (GridDrop?, GridDrop.Plan?) {
-            let drop = GridDrop(at: g.location, source: source, rects: rects, spacing: Self.spacing)
-            if let drag, drag.cards == cards, drag.drop == drop { return (drop, drag.plan) }
-            return (drop, drop?.plan(source: source, sizes: sizes, layout: layout, size: size))
+        func track(_ g: DragGesture.Value) {
+            var state = drag?.cards == cards ? drag! : Drag(card: cards[source], cards: cards)
+            state.offset = g.translation
+            defer { drag = state }
+            // Work in positions of the arrangement on screen, which may already have made room.
+            let order = state.plan?.order ?? Array(cards.indices)
+            let rects = shownRects(base, plan: state.plan, size: size)
+            let position = order.firstIndex(of: source) ?? source
+            let drop = GridDrop(at: g.location, source: position, rects: order.map { rects[$0] }, spacing: Self.spacing)
+            guard drop != state.drop else { return }
+            dwell?.cancel()
+            state.drop = drop
+            state.next = nil
+            // nil over the middle of a card, which groups instead.
+            guard let plan = drop?.plan(source: position, sizes: order.map { sizes[$0] },
+                                        layout: state.plan?.layout ?? layout, size: size)?.following(state.plan) else { return }
+            state.next = plan
+            // Make room only when the pointer rests, so cards hold still on the way to another one.
+            dwell = Task {
+                try? await Task.sleep(for: .milliseconds(250))
+                guard !Task.isCancelled, drag?.cards == cards, let next = drag?.next else { return }
+                drag?.plan = next
+                drag?.next = nil
+                drag?.drop = nil
+            }
         }
         return DragGesture(minimumDistance: 8, coordinateSpace: .named("grid"))
             .onChanged { g in
                 settings.selected = cards[source]
-                let (drop, plan) = preview(g)
-                drag = (cards[source], g.translation, cards, drop, plan)
+                track(g)
             }
             .onEnded { g in
-                if drag?.cards == cards, let plan = preview(g).1 {
-                    settings.applyDrop(plan, cards: cards, layout: layout, size: size)
+                track(g)
+                dwell?.cancel()
+                guard let end = drag else { return }
+                withAnimation(reduceMotion ? nil : .snappy(duration: 0.3)) {
+                    drag = nil
+                    if end.drop?.side == .onto {
+                        // A drop onto a card never reorders. The group takes the place of the card below.
+                        if let i = target(end) { settings.group(cards[i], with: cards[source]) }
+                    } else if let plan = end.next ?? end.plan {
+                        settings.applyDrop(plan, cards: cards, layout: layout, size: size)
+                    }
                 }
-                drag = nil
             }
     }
 }
 
-private struct EditOverlay: View {
+/// Catches a right-click or Control-click and lets every other event through.
+private struct SecondaryClick: NSViewRepresentable {
+    let action: () -> Void
+
+    final class Catcher: NSView {
+        var action: () -> Void = {}
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            guard let event = NSApp.currentEvent else { return nil }
+            let secondary = event.type == .rightMouseDown || event.type == .rightMouseUp ||
+                (event.type == .leftMouseDown && event.modifierFlags.contains(.control))
+            return secondary ? super.hitTest(point) : nil
+        }
+        override func rightMouseDown(with event: NSEvent) { action() }
+        override func mouseDown(with event: NSEvent) { action() }
+    }
+
+    func makeNSView(context: Context) -> Catcher { Catcher() }
+    func updateNSView(_ view: Catcher, context: Context) { view.action = action }
+}
+
+private struct EditOverlay<Resizing: Gesture>: View {
     let card: CardID
     let settings: AppSettings
     let isTarget: Bool
+    /// The card's share of the panel while it is being resized.
+    let resizing: String?
+    let resizeGesture: Resizing
 
     var body: some View {
         let selected = settings.selected == card
@@ -119,6 +323,9 @@ private struct EditOverlay: View {
         RoundedRectangle(cornerRadius: 20, style: .continuous)
             .strokeBorder(border, lineWidth: isTarget || selected ? 3 : 1)
             .contentShape(Rectangle())
+            .modifier(CardMenu(card: card, settings: settings))
+            // A group keeps its slide controls and its members' menus while editing.
+            .allowsHitTesting(card.kind != .group)
             .overlay(alignment: .topTrailing) {
                 Button { settings.setShown(card, false) } label: {
                     Image(systemName: "xmark")
@@ -137,7 +344,70 @@ private struct EditOverlay: View {
                     ProviderControls(card: card, settings: settings).padding(.trailing, 52).padding(.top, 15)
                 }
             }
+            .overlay(alignment: .bottomTrailing) { corner(selected: selected) }
+            .overlay {
+                if let resizing {
+                    Text(resizing).monospacedDigit()
+                        .font(.system(size: 22, weight: .semibold, design: .rounded))
+                        .padding(.horizontal, 16).padding(.vertical, 8)
+                        .background(.mint, in: Capsule()).foregroundStyle(.black)
+                        .allowsHitTesting(false)
+                }
+            }
             .foregroundStyle(.white)
+    }
+
+    private func corner(selected: Bool) -> some View {
+        Path { p in
+            p.move(to: CGPoint(x: 37, y: 14))
+            p.addLine(to: CGPoint(x: 37, y: 20))
+            p.addArc(center: CGPoint(x: 20, y: 20), radius: 17, startAngle: .zero, endAngle: .degrees(90), clockwise: false)
+            p.addLine(to: CGPoint(x: 14, y: 37))
+        }
+        .stroke(selected || resizing != nil ? Color.green : .white.opacity(0.75), style: StrokeStyle(lineWidth: 6, lineCap: .round))
+        .frame(width: 40, height: 40)
+        .contentShape(Rectangle())
+        .modifier(ResizePointer())
+        .gesture(resizeGesture)
+        .simultaneousGesture(TapGesture(count: 2).onEnded { settings.setSize(nil, of: card) })
+        .help(L("Drag to resize. Double-click for automatic size.", "Boyutlandırmak için sürükle. Otomatik boyut için çift tıkla."))
+        .accessibilityElement()
+        .accessibilityLabel(L("Width of \(card.title)", "\(card.title) genişliği"))
+        .accessibilityValue(settings.sizes[card].map { "\($0.width)/\(BentoLayout.columns)" } ?? L("Automatic", "Otomatik"))
+        .accessibilityAdjustableAction { direction in
+            let size = settings.sizes[card] ?? CardSize(width: 3, height: CardSize.row)
+            settings.setSize(CardSize(width: size.width + (direction == .increment ? 1 : -1), height: size.height), of: card)
+        }
+    }
+}
+
+private struct ResizePointer: ViewModifier {
+    /// nil for the corner.
+    var edge: BentoLayout.Edge?
+
+    func body(content: Content) -> some View {
+        if #available(macOS 15, *) { content.pointerStyle(.frameResize(position: edge == .right ? .trailing : edge == .bottom ? .bottom : .bottomTrailing)) } else { content }
+    }
+}
+
+private struct CardMenu: ViewModifier {
+    let card: CardID
+    let settings: AppSettings
+
+    func body(content: Content) -> some View {
+        content.contextMenu {
+            Button(L("Card appearance…", "Kart görünümü…")) { StyleWindow.show(card, settings: settings) }
+            if settings.sizes[card] != nil && settings.parent(of: card) == nil {
+                Button(L("Automatic size", "Otomatik boyut")) { settings.setSize(nil, of: card) }
+            }
+            if card.kind.canGroup {
+                GroupActions(card: card, settings: settings)
+            }
+            if card.kind.filterable {
+                Button(L("Duplicate", "Çoğalt")) { settings.duplicate(card) }
+            }
+            Button(L("Remove", "Kaldır")) { settings.setShown(card, false) }
+        }
     }
 }
 
@@ -149,6 +419,8 @@ struct CardView: View {
     var compact = false
     private var kind: CardKind { card.kind }
     private var filter: ProviderFilter { settings.filter(for: card) }
+    // CPU load needs two samples, so a newly opened slide has no reading for a second.
+    private var cpuText: String { model.cpuHistory.isEmpty ? "–" : percent(model.cpu) }
 
     var body: some View {
         let appearance = settings.appearance(for: card)
@@ -190,16 +462,9 @@ struct CardView: View {
         .padding(nested ? 10 : kind == .group ? 12 : kind.filterable ? 15 : 20)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(GlassSurface(shape: RoundedRectangle(cornerRadius: nested ? 12 : 20, style: .continuous), appearance: appearance))
-        .contextMenu {
-            Button(L("Card appearance…", "Kart görünümü…")) { StyleWindow.show(card, settings: settings) }
-            if card.kind.canGroup {
-                GroupActions(card: card, settings: settings)
-            }
-            if card.kind.filterable {
-                Button(L("Duplicate", "Çoğalt")) { settings.duplicate(card) }
-            }
-            Button(L("Remove", "Kaldır")) { settings.setShown(card, false) }
-        }
+        // The surface ignores the pointer, so empty space needs its own shape for the menu.
+        .contentShape(Rectangle())
+        .modifier(CardMenu(card: card, settings: settings))
         .foregroundStyle(.white)
         .accessibilityElement(children: .contain)
     }
@@ -207,7 +472,7 @@ struct CardView: View {
     @ViewBuilder private var smallContent: some View {
         switch kind {
         case .cpu:
-            BigText(percent(model.cpu), size: 29)
+            BigText(cpuText, size: 29)
             Sparkline(values: model.cpuHistory, ceiling: 1, color: .green)
         case .clock:
             TimelineView(.everyMinute) { time in
@@ -221,8 +486,11 @@ struct CardView: View {
             Spacer(minLength: 0)
             Bar(value: value, warnsWhenHigh: kind != .battery)
         case .network:
-            Text("↓ " + bytes(Int64(model.down), .file) + L("/s", "/sn"))
-            Text("↑ " + bytes(Int64(model.up), .file) + L("/s", "/sn"))
+            VStack(alignment: .leading, spacing: 2) {
+                RateRow(symbol: "arrow.down", rate: model.down, color: .cyan, size: 17)
+                RateRow(symbol: "arrow.up", rate: model.up, color: .orange, size: 17)
+            }
+            Sparkline(values: model.downHistory, ceiling: max(100_000, model.downHistory.max() ?? 0), color: .cyan)
         case .processes:
             FittingRows(model.processes, height: 20) { process in
                 HStack {
@@ -248,7 +516,7 @@ struct CardView: View {
                 }
             }
         case .cpu:
-            BigText(percent(model.cpu))
+            BigText(cpuText)
             Sparkline(values: model.cpuHistory, ceiling: 1, color: .green)
         case .memory:
             BigText(percent(ratio(Double(model.memoryUsed), Double(model.memoryTotal))))
@@ -265,7 +533,7 @@ struct CardView: View {
             let chats = model.sessions.filter { filter.includes($0.tool) }
             ChatList(chats: chats, combined: filter == .all)
         case .limits:
-            LimitView(model: model, filter: filter, style: settings.limitStyle(for: card))
+            LimitView(model: model, filter: filter, style: settings.limitStyle(for: card), source: settings.claudeSource(for: card))
         case .github:
             if let error = model.githubError {
                 Detail(error)
@@ -353,12 +621,13 @@ private struct RateRow: View {
     let symbol: String
     let rate: Double
     let color: Color
+    var size: CGFloat = 26
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: symbol).foregroundStyle(color)
             Text(bytes(Int64(rate), .file) + L("/s", "/sn")).monospacedDigit().lineLimit(1).minimumScaleFactor(0.5)
         }
-        .font(.system(size: 26, weight: .semibold, design: .rounded))
+        .font(.system(size: size, weight: .semibold, design: .rounded))
     }
 }
 

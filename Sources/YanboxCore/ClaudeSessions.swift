@@ -42,9 +42,13 @@ public enum ClaudeSessions {
                 files.append((url, date))
             }
         }
-        return files.sorted { $0.date > $1.date }.lazy
-            .compactMap { session(at: $0.url, modified: $0.date, now: now) }
-            .prefix(limit).map { $0 }
+        // Read each file once. A lazy chain reads them again and crashes if the task is cancelled in between.
+        var sessions: [ClaudeSession] = []
+        for file in files.sorted(by: { $0.date > $1.date }) {
+            if sessions.count == limit || Task.isCancelled { break }
+            if let session = session(at: file.url, modified: file.date, now: now) { sessions.append(session) }
+        }
+        return sessions
     }
 
     static func session(at url: URL, modified: Date, now: Date) -> ClaudeSession? {

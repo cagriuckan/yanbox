@@ -75,7 +75,9 @@ actor Sampler {
         if due.contains(.battery) { s.battery = Metrics.battery() }
         if due.contains(.disk) { s.disk = Metrics.disk() }
         if due.contains(.processes), !Task.isCancelled { s.processes = Metrics.topProcesses() }
-        if due.contains(.claudeLimits), !Task.isCancelled { s.claudeLimits = ClaudeLimits.read() }
+        if due.contains(.claudeLimits), !Task.isCancelled {
+            s.claudeLimits = Dictionary(uniqueKeysWithValues: ClaudeSource.allCases.map { ($0, ClaudeLimits.read(source: $0)) })
+        }
         let chats = due.contains(.codexChats)
         let limits = due.contains(.codexLimits)
         if (chats || limits) && !Task.isCancelled {

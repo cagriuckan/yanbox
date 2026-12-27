@@ -4,8 +4,11 @@ public struct Quota: Identifiable, Sendable {
     public let minutes: Int
     public let remaining: Double
     public let reset: Date?
+    /// The window has started over since this reading, so what remains is unknown.
+    public let expired: Bool
     public var id: Int { minutes }
-    public init(minutes: Int, remaining: Double, reset: Date?) {
+    public init(minutes: Int, remaining: Double, reset: Date?, expired: Bool = false) {
+        self.expired = expired
         self.minutes = minutes
         self.remaining = remaining
         self.reset = reset

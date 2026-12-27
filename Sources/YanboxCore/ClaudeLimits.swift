@@ -1,14 +1,28 @@
 import Foundation
 
+/// Claude Desktop and the terminal can use different accounts, each with its own limits.
+public enum ClaudeSource: String, CaseIterable, Sendable {
+    /// The newest reading that belongs to the account in Claude Desktop.
+    case automatic
+    case app, terminal
+}
+
 public struct ClaudeLimits: Sendable {
     public let quotas: [Quota]
     public let measured: Date?
 
     public var desktopSnapshot = false
 
+    public init(quotas: [Quota], measured: Date?, desktopSnapshot: Bool = false) {
+        self.quotas = quotas
+        self.measured = measured
+        self.desktopSnapshot = desktopSnapshot
+    }
+
     /// Claude Desktop and the CLI can be signed into different accounts in the same organization.
     public static func read(root: URL = FileManager.default.homeDirectoryForCurrentUser,
-                            now: Date = Date()) -> ClaudeLimits {
+                            now: Date = Date(), source: ClaudeSource = .automatic) -> ClaudeLimits {
+        if source == .terminal { return terminal(root: root, now: now) }
         let folder = root.appendingPathComponent("Library/Application Support/Claude")
         let config = folder.appendingPathComponent("config.json")
         let empty = ClaudeLimits(quotas: [], measured: nil)
@@ -25,14 +39,14 @@ public struct ClaudeLimits: Sendable {
             let history = desktop(root: root, now: now, org: account.lastActiveOrgUuid, since: scope)
             // A newer observation is eligible only within this account's observed lifetime.
             var choices = [verified, history].compactMap { $0 }
-            if cli?.accountUuid == account.lastKnownAccountUuid && cli?.organizationUuid == account.lastActiveOrgUuid {
+            if source == .automatic && cli?.accountUuid == account.lastKnownAccountUuid && cli?.organizationUuid == account.lastActiveOrgUuid {
                 let reading = terminal(root: root, now: now)
                 if let date = reading.measured, date >= scope { choices.append(reading) }
             }
             return choices.max { ($0.measured ?? .distantPast) < ($1.measured ?? .distantPast) } ?? empty
         }
         if FileManager.default.fileExists(atPath: config.path) { return empty }
-        let reading = terminal(root: root, now: now)
+        let reading = source == .app ? empty : terminal(root: root, now: now)
         guard let history = desktop(root: root, now: now, org: cli?.organizationUuid, since: .distantPast),
               let date = history.measured, date > (reading.measured ?? .distantPast) else { return reading }
         return history
@@ -88,12 +102,21 @@ public struct ClaudeLimits: Sendable {
     }
 
     private static func windows(_ windows: [String: Window?], now: Date) -> [Quota] {
-        [("five_hour", 300), ("seven_day", 10080)].compactMap { key, minutes in
-            guard let window = windows[key] ?? nil, (0...100).contains(window.used_percentage),
-                  window.resets_at > now.timeIntervalSince1970 else { return nil }
+        current([("five_hour", 300), ("seven_day", 10080)].compactMap { key, minutes in
+            guard let window = windows[key] ?? nil, (0...100).contains(window.used_percentage) else { return nil }
+            if window.resets_at <= now.timeIntervalSince1970 { return outdated(minutes) }
             return Quota(minutes: minutes, remaining: 1 - window.used_percentage / 100,
                          reset: Date(timeIntervalSince1970: window.resets_at))
-        }
+        })
+    }
+
+    private static func outdated(_ minutes: Int) -> Quota {
+        Quota(minutes: minutes, remaining: 0, reset: nil, expired: true)
+    }
+
+    /// An expired window keeps its place beside a current one. On its own it says nothing.
+    private static func current(_ quotas: [Quota]) -> [Quota] {
+        quotas.allSatisfy(\.expired) ? [] : quotas
     }
 
     private static func desktop(root: URL, now: Date, org: String?, since: Date) -> ClaudeLimits? {
@@ -109,11 +132,11 @@ public struct ClaudeLimits: Sendable {
         }).max(by: { $0.t < $1.t }) else { return nil }
 
         let date = Date(timeIntervalSince1970: latest.t / 1000)
-        let quotas: [Quota] = [(300, latest.u.fh), (10080, latest.u.sd)].compactMap { minutes, used in
-            guard let used, (0...100).contains(used),
-                  now.timeIntervalSince(date) < Double(minutes * 60) else { return nil }
+        let quotas = current([(300, latest.u.fh), (10080, latest.u.sd)].compactMap { minutes, used in
+            guard let used, (0...100).contains(used) else { return nil }
+            if now.timeIntervalSince(date) >= Double(minutes * 60) { return outdated(minutes) }
             return Quota(minutes: minutes, remaining: 1 - used / 100, reset: nil)
-        }
+        })
         return quotas.isEmpty ? nil : ClaudeLimits(quotas: quotas, measured: date, desktopSnapshot: true)
     }
 

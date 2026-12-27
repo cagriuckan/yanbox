@@ -8,6 +8,17 @@ enum LimitStyle: String {
     var label: String { self == .rings ? L("Two rings", "Çift halka") : L("Progress bars", "Yatay çubuklar") }
 }
 
+extension ClaudeSource {
+    var label: String {
+        switch self {
+        case .automatic: L("Automatic", "Otomatik")
+        case .app: L("Claude app", "Claude uygulaması")
+        case .terminal: "Terminal"
+        }
+    }
+    var symbol: String { self == .automatic ? "arrow.triangle.branch" : self == .app ? "macwindow" : "terminal" }
+}
+
 /// Keep time labels short even when the system uses long unit names.
 func shortInterval(_ seconds: TimeInterval) -> String {
     let minutes = max(0, Int(seconds / 60))
@@ -21,8 +32,10 @@ struct LimitView: View {
     let model: DashboardModel
     let filter: ProviderFilter
     let style: LimitStyle
+    let source: ClaudeSource
 
     var body: some View {
+        let claude = model.claudeLimits[source] ?? ClaudeLimits(quotas: [], measured: nil)
         GeometryReader { geo in
             let horizontal = geo.size.width >= 500 && geo.size.width > geo.size.height * 1.7
             let stacked = !horizontal && filter == .all
@@ -31,15 +44,15 @@ struct LimitView: View {
             layout {
                 if filter != .claude {
                     ProviderLimits(name: "Codex", quotas: model.quotas, measured: model.measured, style: style)
-                        .frame(height: stacked && model.quotas.isEmpty && !model.claudeQuotas.isEmpty ? emptyHeight : nil)
+                        .frame(height: stacked && model.quotas.isEmpty && !claude.quotas.isEmpty ? emptyHeight : nil)
                 }
                 if filter == .all {
                     Rectangle().fill(.white.opacity(0.1))
                         .frame(width: horizontal ? 1 : nil, height: horizontal ? nil : 1)
                 }
                 if filter != .codex {
-                    ProviderLimits(name: "Claude Code", quotas: model.claudeQuotas, measured: model.claudeMeasured, style: style, snapshot: model.claudeSnapshot)
-                        .frame(height: stacked && model.claudeQuotas.isEmpty && !model.quotas.isEmpty ? emptyHeight : nil)
+                    ProviderLimits(name: "Claude Code", quotas: claude.quotas, measured: claude.measured, style: style, snapshot: claude.desktopSnapshot, source: source)
+                        .frame(height: stacked && claude.quotas.isEmpty && !model.quotas.isEmpty ? emptyHeight : nil)
                 }
             }
             .frame(width: geo.size.width, height: geo.size.height)
@@ -53,6 +66,7 @@ private struct ProviderLimits: View {
     let measured: Date?
     let style: LimitStyle
     var snapshot = false
+    var source = ClaudeSource.automatic
 
     var body: some View {
         GeometryReader { geo in
@@ -66,11 +80,11 @@ private struct ProviderLimits: View {
                     if quotas.isEmpty && geo.size.height < 41 {
                         Text(L("Awaiting data", "Veri bekleniyor")).font(.caption).foregroundStyle(.secondary)
                     } else if let measured, geo.size.width > 184 {
-                        if snapshot && !quotas.isEmpty {
+                        if (snapshot || source != .automatic) && !quotas.isEmpty {
                             TimelineView(.everyMinute) { time in
-                                Text(L("Cached · ", "Kayıt · ") + shortInterval(time.date.timeIntervalSince(measured)))
+                                Text((source == .automatic ? L("Cached", "Kayıt") : source.label) + " · " + shortInterval(time.date.timeIntervalSince(measured)))
                                     .font(.caption).foregroundStyle(.secondary)
-                            }.help(L("Claude Desktop · ", "Claude masaüstü · ") + measured.formatted())
+                            }.help((snapshot ? L("Claude Desktop · ", "Claude masaüstü · ") : L("Terminal · ", "Terminal · ")) + measured.formatted())
                         } else {
                             Text(measured, style: .time).font(.caption).foregroundStyle(.secondary)
                                 .help(L("Last update", "Son ölçüm"))
@@ -78,7 +92,8 @@ private struct ProviderLimits: View {
                     }
                 }.frame(height: logo)
                 if quotas.isEmpty && geo.size.height >= 41 {
-                    Label(L("Waiting for usage data", "Limit verisi bekleniyor"), systemImage: "clock")
+                    Label(source == .terminal ? L("Use Claude in the terminal", "Terminalde Claude kullan")
+                          : L("Waiting for usage data", "Limit verisi bekleniyor"), systemImage: source == .terminal ? "terminal" : "clock")
                         .foregroundStyle(.secondary).font(.callout)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if !quotas.isEmpty {
@@ -100,6 +115,7 @@ private struct LimitGauge: View {
     let quota: Quota
     let style: LimitStyle
     private var tint: Color {
+        if quota.expired { return .secondary }
         if quota.remaining <= 0.1 { return .red }
         if quota.remaining <= 0.2 { return .orange }
         return quota.minutes >= 1440 ? .mint : .cyan
@@ -109,7 +125,7 @@ private struct LimitGauge: View {
         if quota.minutes % 60 == 0 { return "\(quota.minutes / 60)" + L(" hours", " saat") }
         return "\(quota.minutes) min"
     }
-    private var percent: String { quota.remaining.formatted(.percent.precision(.fractionLength(0)).locale(appLocale)) }
+    private var percent: String { quota.expired ? "–" : quota.remaining.formatted(.percent.precision(.fractionLength(0)).locale(appLocale)) }
     @ViewBuilder private var reset: some View {
         if let date = quota.reset {
             HStack(spacing: 3) {
@@ -118,10 +134,15 @@ private struct LimitGauge: View {
                     Text(shortInterval(date.timeIntervalSince(time.date))).monospacedDigit()
                 }
             }.foregroundStyle(.secondary).font(.system(size: 12))
+        } else if quota.expired {
+            Text(L("Not updated", "Güncel değil")).foregroundStyle(.secondary).font(.system(size: 12))
         }
     }
 
     private var hint: String {
+        if quota.expired {
+            return period + L(" · This window has reset since the last reading", " · Son ölçümden beri bu süre yenilendi")
+        }
         let title = period + " · " + percent + L(" remaining", " kaldı")
         guard let date = quota.reset else {
             return title + L(" · Desktop snapshot, reset unknown", " · Masaüstü kaydı, yenilenme bilinmiyor")
@@ -166,7 +187,7 @@ private struct LimitGauge: View {
         }
         .help(hint)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(period + " · " + percent + L(" remaining", " kaldı"))
+        .accessibilityLabel(quota.expired ? hint : period + " · " + percent + L(" remaining", " kaldı"))
     }
 
     private func value(_ size: CGFloat) -> some View {

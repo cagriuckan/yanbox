@@ -1,7 +1,7 @@
 import Foundation
 
 public struct GridDrop: Equatable {
-    public enum Side { case swap, left, right, above, below }
+    public enum Side { case onto, left, right, above, below }
     public let target: Int
     public let side: Side
 
@@ -19,7 +19,7 @@ public struct GridDrop: Equatable {
         let r = rects[i]
         let x = (point.x - r.midX) / r.width, y = (point.y - r.midY) / r.height
         target = i
-        if max(abs(x), abs(y)) < 0.25 { side = .swap }
+        if max(abs(x), abs(y)) < 0.3 { side = .onto }
         else if abs(x) > abs(y) { side = x < 0 ? .left : .right }
         else { side = y < 0 ? .above : .below }
     }
@@ -28,70 +28,35 @@ public struct GridDrop: Equatable {
         public let order: [Int]
         public let destination: Int
         public let layout: BentoLayout
-    }
 
-    private func adjacent(_ a: GridCell, _ b: GridCell) -> Bool {
-        let across = a.x < b.x + b.w && b.x < a.x + a.w
-        let down = a.y < b.y + b.h && b.y < a.y + a.h
-        switch side {
-        case .left: return down && a.x + a.w == b.x
-        case .right: return down && b.x + b.w == a.x
-        case .above: return across && a.y + a.h == b.y
-        case .below: return across && b.y + b.h == a.y
-        case .swap: return false
+        /// Expresses a plan made on top of another arrangement in terms of the original cards.
+        public func following(_ earlier: Plan?) -> Plan {
+            guard let earlier else { return self }
+            return Plan(order: order.map { earlier.order[$0] }, destination: destination, layout: layout)
         }
     }
 
-    /// Try the target in place first. At an outside edge it may have to move inward.
-    /// Repack mixed sizes before accepting a placement, since list neighbours can wrap.
+    /// Dropping onto a card groups it, so only the four sides have a placement.
+    /// The card takes the target's slot and the cards in between move along by one.
     public func plan(source: Int, sizes: [CardSize?], layout: BentoLayout, size: CGSize) -> Plan? {
         guard sizes.count == layout.cells.count, sizes.indices.contains(source),
-              sizes.indices.contains(target), source != target else { return nil }
-        let indices = Array(sizes.indices)
+              sizes.indices.contains(target), source != target, side != .onto else { return nil }
         let horizontal = side == .left || side == .right
-        var columns = layout.columns
-        if side != .swap && sizes.allSatisfy({ ($0?.width ?? 1) == 1 }) {
+        var columns = layout.shape
+        // A single row or column has no slot above, below or beside a card, so the grid makes one.
+        if sizes.allSatisfy({ $0 == nil }) {
             if horizontal && columns == 1 { columns = 2 }
-            if !horizontal && layout.rows == 1 { columns = max(1, sizes.count / 2) }
+            if !horizontal && layout.rows == CardSize.row { columns = max(1, sizes.count / 2) }
         }
-        func pack(_ order: [Int]) -> BentoLayout {
-            let ordered = order.map { sizes[$0] }
-            if columns == layout.columns && ordered == sizes { return layout }
-            return BentoLayout(sizes: ordered, width: size.width, height: size.height, preferredColumns: columns)
+        var order = Array(sizes.indices)
+        order.remove(at: source)
+        var slot = target
+        if columns != layout.shape {
+            let after = side == .right || side == .below
+            slot = (order.firstIndex(of: target) ?? 0) + (after ? 1 : 0)
         }
-        if side == .swap {
-            var order = indices
-            order.swapAt(source, target)
-            let result = pack(order)
-            return Plan(order: order, destination: target, layout: result)
-        }
-
-        let origin = layout.cells[target]
-        func distance(_ a: GridCell, _ b: GridCell) -> Int { abs(a.x - b.x) + abs(a.y - b.y) }
-        // Bound the search even when a dashboard contains many copies.
-        let slots = indices.sorted { distance(layout.cells[$0], origin) < distance(layout.cells[$1], origin) }.prefix(14)
-        var best: Plan?
-        var score = Int.max
-        for t in slots {
-            for s in slots where s != t {
-                var order = indices
-                order.swapAt(target, t)
-                order.swapAt(source == t ? target : source, s)
-                let result = pack(order)
-                let a = result.cells[s], b = result.cells[t]
-                guard adjacent(a, b) else { continue }
-                let alignment = horizontal ? abs(a.y - b.y) : abs(a.x - b.x)
-                var cost = distance(b, origin) * 100 + alignment * 10
-                for i in indices where order[i] != source && order[i] != target {
-                    cost += distance(layout.cells[order[i]], result.cells[i])
-                }
-                if cost < score {
-                    score = cost
-                    best = Plan(order: order, destination: s, layout: result)
-                    if cost == 0 { return best }
-                }
-            }
-        }
-        return best
+        order.insert(source, at: slot)
+        let result = BentoLayout(sizes: order.map { sizes[$0] }, width: size.width, height: size.height, preferredColumns: columns)
+        return Plan(order: order, destination: slot, layout: result)
     }
 }

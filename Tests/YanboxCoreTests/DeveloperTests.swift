@@ -107,7 +107,10 @@ extension DeveloperTests {
         XCTAssertEqual(sample.measured, now.addingTimeInterval(-2))
         XCTAssertEqual(sample.quotas.map(\.remaining), [0.85, 0.35])
         XCTAssertTrue(sample.quotas.allSatisfy { $0.reset == nil })
-        XCTAssertEqual(ClaudeLimits.read(root: root, now: now.addingTimeInterval(18000)).quotas.map(\.minutes), [10080])
+        // The 5-hour window keeps its place without a value while the weekly one is current.
+        let later = ClaudeLimits.read(root: root, now: now.addingTimeInterval(18000)).quotas
+        XCTAssertEqual(later.map(\.minutes), [300, 10080])
+        XCTAssertEqual(later.map(\.expired), [true, false])
         XCTAssertTrue(ClaudeLimits.read(root: root, now: now.addingTimeInterval(604800)).quotas.isEmpty)
     }
 
@@ -150,6 +153,9 @@ extension DeveloperTests {
         let file = dir.appendingPathComponent("plan-usage-history.json")
         try Data(#"{"version":2,"samples":[{"t":1699999999000,"org":"org","u":{"fh":1}}]}"#.utf8).write(to: file)
         XCTAssertTrue(ClaudeLimits.read(root: root, now: now).quotas.isEmpty)
+        // Choosing the terminal shows its own account. Choosing the app never does.
+        XCTAssertEqual(try XCTUnwrap(ClaudeLimits.read(root: root, now: now, source: .terminal).quotas.first).remaining, 0.1, accuracy: 0.001)
+        XCTAssertTrue(ClaudeLimits.read(root: root, now: now, source: .app).quotas.isEmpty)
         let observation = """
         {"account":{"lastKnownAccountUuid":"desktop","lastActiveOrgUuid":"org"},"measured":1700000001,
          "windows":{"five_hour":{"used_percentage":30,"resets_at":1700000600}}}
@@ -164,5 +170,25 @@ extension DeveloperTests {
         XCTAssertTrue(ClaudeLimits.read(root: root, now: now.addingTimeInterval(5)).quotas.isEmpty)
         try select("desktop")
         XCTAssertTrue(ClaudeLimits.read(root: root, now: now.addingTimeInterval(6)).quotas.isEmpty)
+    }
+}
+
+extension DeveloperTests {
+    /// Changing cards cancels a read halfway. A lazy chain that read each file twice crashed here.
+    func testCancellingAChatReadIsSafe() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let dir = root.appendingPathComponent("project")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let line = #"{"type":"assistant","message":{"stop_reason":"end_turn","content":[]}}"# + "\n"
+        for i in 0..<8 { try Data(line.utf8).write(to: dir.appendingPathComponent("\(i).jsonl")) }
+        XCTAssertEqual(ClaudeSessions.recent(root: root).count, 5)
+        for i in 0..<400 {
+            let task = Task.detached { ClaudeSessions.recent(root: root).count }
+            try await Task.sleep(for: .microseconds(i * 5))
+            task.cancel()
+            let count = await task.value
+            XCTAssertLessThanOrEqual(count, 5)
+        }
     }
 }
